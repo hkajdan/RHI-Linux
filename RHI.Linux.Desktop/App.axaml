@@ -90,6 +90,58 @@
     <Style Selector="Window.shortWindow Border.cover">
       <Setter Property="Height" Value="96" />
     </Style>
+    <Style Selector="RadioButton.librarySegment">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Padding" Value="8,5" />
+    </Style>
+    <Style Selector="Button.chrome.launch">
+      <Setter Property="Background" Value="#194733" />
+      <Setter Property="BorderBrush" Value="#24563A" />
+      <Setter Property="Padding" Value="15,8" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="Button.chrome.launch:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#24563A" />
+    </Style>
+    <Style Selector="Button.tile.overview">
+      <Setter Property="MinHeight" Value="88" />
+    </Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="#8DB8FF" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="4,0" />
+    </Style>
+    <Style Selector="RadioButton.gameTab">
+      <Setter Property="Padding" Value="0,9,0,8" />
+      <Setter Property="Foreground" Value="{StaticResource RhiSecondary}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="TabLine" BorderThickness="0,0,0,2" BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+            <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.gameTab:checked">
+      <Setter Property="Foreground" Value="#E6EAF2" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="RadioButton.gameTab:checked /template/ Border#TabLine">
+      <Setter Property="BorderBrush" Value="#6FA8FF" />
+    </Style>
+    <Style Selector="RadioButton.gameTab:pointerover">
+      <Setter Property="Foreground" Value="#E6EAF2" />
+    </Style>
+    <Style Selector="Expander.classicSection">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="{StaticResource RhiCard}" />
+      <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="9" />
+    </Style>
     <Style Selector="Border.badge">
       <Setter Property="Background" Value="#CC181D23" />
       <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />

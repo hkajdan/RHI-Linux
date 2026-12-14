@@ -14,8 +14,9 @@ Statuts : **partagé** = même implémentation ; **adapté et validé** = adapta
 | ReShade + RenoDX DX12 | adapté et validé | KCD II, GE-Proton11-18, RTX 5080 : installé, chargé et retiré ; qualité d'image et HDR **non testés**. |
 | ReShade + RenoDX DX11 jouable | non testé | Risk of Rain 2 : chargé et retiré, mais chargement du jeu bloqué à 1 %. Suivi reporté ; aucun nouvel essai S05. |
 | Bureau Avalonia et paquet x64 | adapté et validé | Installation/restauration comparées au CLI sur une fixture DX12 ; démarrage hors SDK sur NixOS et Debian 12/Xvfb. |
-| Interface upstream : mode Spotlight | adapté et validé | Barre d'outils, bannière, tuiles, carrousel et panneau latéral repris ; contrôles visuels et parcours du profil sur fixtures Debian 12/Xvfb. Pas de parité complète du mode. |
-| Interface upstream : Classic+, Tabs et actions WinUI non portées | non testé | Non implémentés dans le bureau S06 ; les contrôles correspondants sont signalés indisponibles. |
+| Interface upstream : Classic+, Tabs et Spotlight | adapté et validé | Sections repliables, onglets et cartes, ou bannière/carrousel et panneau latéral. Navigation, sélection, préférence et actions S06 sur une fixture commune sous Debian 12/Xvfb. |
+| Lancement Steam du profil depuis le bureau | adapté et validé | Fichiers et options revérifiés ; remise de l'URI au gestionnaire factice. Le lancement réel n'est pas prouvé par S06. |
+| Fonctions WinUI au-delà de S06 (collections, réglages des composants, contrôleurs, illustrations personnalisées) | non testé | Les trois dispositions ne promettent pas ces comportements ; aucune parité déduite des contrôles visibles. |
 | Découverte Steam Flatpak et diagnostic de volume | adapté et validé | Fixtures natives/Flatpak, accès hôte et sandbox séparés (réponses simulées) ; client Steam Flatpak réel **non testé**. |
 | Deck Desktop Mode / Game Mode | non testé | Aucun Deck utilisé. |
 | Heroic/Lutris, OptiScaler, Luma, DXVK, Vulkan, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |

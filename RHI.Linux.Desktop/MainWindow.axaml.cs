@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
     private sealed record GameRow(SteamGame Game, string? CoverPath)
     {
         public string Title => Game.Name ?? Path.GetFileName(Game.GameDirectory);
+        public string? Api => ProfileWorkflow.GetPinnedTarget(Game.AppId)?.Api.ToString().Replace("DirectX", "DX", StringComparison.Ordinal);
     }
 
     private sealed record LibrarySnapshot(SteamDiscoveryResult Discovery,
@@ -32,6 +33,7 @@ public sealed partial class MainWindow : Window
     private ProfileWorkflow.ReviewedPlan? plan;
     private TransactionInventory? inventory;
     private bool restoring;
+    private bool launching;
     private bool busy;
 
     private SteamSource? Source => (SourcePicker.SelectedItem as SourceRow)?.Source;
@@ -43,8 +45,9 @@ public sealed partial class MainWindow : Window
     {
         explicitRoot = root;
         InitializeComponent();
+        InitializeLayouts();
         Opened += async (_, _) => await RefreshAsync();
-        SizeChanged += (_, _) => FitSpotlight();
+        SizeChanged += (_, _) => FitLayout();
         Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => SetHeroArt(null);
         RefreshButton.Click += async (_, _) => await RefreshAsync();
@@ -75,7 +78,7 @@ public sealed partial class MainWindow : Window
         InstalledFilter.IsCheckedChanged += (_, _) => { if (InstalledFilter.IsChecked == true) ChangeFilter(true); };
         AccessButton.Click += (_, _) => ShowAccess();
         ModsButton.Click += (_, _) => ShowAvailableMods();
-        HelpButton.Click += (_, _) => OpenDrawer("Help", "Select a cover to open its game page. Open ReShade or RenoDX HDR to review a supported profile. Steam launch options remain manual.\n\nClassic+, Tabs and the dimmed Windows features have not been ported.");
+        HelpButton.Click += (_, _) => OpenDrawer("Help", "Select a game in the library. Choose Classic+, Tabs or Spotlight in the top bar. Open ReShade or RenoDX HDR to review a supported profile. Steam launch options remain manual.\n\nDimmed controls are unavailable in this Linux build.");
         ReshadeTile.Click += (_, _) => ShowProfile("ReShade");
         RenodxTile.Click += (_, _) => ShowProfile("RenoDX HDR");
         ManageTile.Click += (_, _) => ShowManagement();
@@ -83,31 +86,19 @@ public sealed partial class MainWindow : Window
         Scrim.PointerPressed += (_, _) => { if (!busy) CloseDrawer(); };
         KeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || busy || !Drawer.IsVisible)
+            if (e.Key != Key.Escape || busy || (!Drawer.IsVisible && !ProfileEditor.IsVisible))
                 return;
             if (ReviewPanel.IsVisible) CloseReview();
             else CloseDrawer();
             e.Handled = true;
         };
-        CurrentOptions.TextChanged += (_, _) => { if (!restoring) CloseReview(); };
+        CurrentOptions.TextChanged += (_, _) => { if (!restoring && !launching) CloseReview(); };
+        LaunchButton.Click += (_, _) => ReviewLaunch();
         PlanButton.Click += async (_, _) => await ReviewInstallAsync();
         RestoreButton.Click += (_, _) => ReviewRestore();
         CancelButton.Click += (_, _) => CloseReview();
         ConfirmCheck.IsCheckedChanged += (_, _) => UpdateApplyButton();
         ApplyButton.Click += async (_, _) => await ApplyAsync();
-    }
-
-    private void FitSpotlight()
-    {
-        bool compact = Bounds.Height < 670 || Bounds.Width < 950;
-        bool shortWindow = Bounds.Height < 560;
-        Classes.Set("compact", compact);
-        Classes.Set("shortWindow", shortWindow);
-        Banner.Height = compact ? Math.Clamp(Bounds.Height * .35, 156, 218)
-            : Math.Clamp((Bounds.Width - 40) / (3840.0 / 1240.0), 310, Math.Clamp(Bounds.Height * .37, 310, 465));
-        HeroHeader.Margin = new Avalonia.Thickness(shortWindow ? 14 : 24);
-        Headline.FontSize = shortWindow ? 25 : compact ? 30 : 44;
-        DrawerSheet.Width = Math.Min(500, Bounds.Width - 14);
     }
 
     private async Task RefreshAsync()
@@ -207,25 +198,46 @@ public sealed partial class MainWindow : Window
 
     private void ShowManagement()
     {
-        if (Selection is not { } row)
-            return;
-        var game = row.Game;
-        OpenDrawer("Management", $"Install folder\n{game.GameDirectory}\n\nProton prefix: {game.Prefix.Status}"
-            + string.Concat(game.Prefix.Candidates.Select(prefix => "\n" + prefix.Path)));
+        if (Selection is not null)
+            OpenDrawer("Management", ManagementSummary());
     }
 
     private void ShowProfile(string title)
     {
         if (Selection is not { } row || !ProfileWorkflow.HasPinnedProfile(row.Game.AppId))
             return;
-        OpenDrawer(title, "This Linux profile installs ReShade and RenoDX together.");
-        ProfilePanel.IsVisible = true;
+        const string description = "This Linux profile installs ReShade and RenoDX together.";
+        if (layout == MainLayout.Tabs && currentTab is not null)
+            SelectTab(null);
+        if (layout == MainLayout.Classic)
+            ClassicComponents.IsExpanded = true;
+        if (layout == MainLayout.Spotlight)
+        {
+            OpenDrawer(title, description);
+            MoveEditor(DrawerProfileHost);
+            InlineProfileHeader.IsVisible = false;
+        }
+        else
+        {
+            CloseDrawer();
+            MoveEditor(layout == MainLayout.Classic ? ClassicProfileHost : TabsProfileHost);
+            InlineProfileTitle.Text = title + " — ReShade + RenoDX profile";
+            InlineProfileHeader.IsVisible = true;
+        }
+        ProfileEditor.IsVisible = true;
+        if (layout != MainLayout.Spotlight)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (!ProfileEditor.IsVisible || Drawer.IsVisible)
+                    return;
+                CurrentOptions.Focus();
+                InlineProfileHeader.BringIntoView();
+            }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private void OpenDrawer(string title, string copy, bool sources = false)
     {
-        CloseReview();
-        ProfilePanel.IsVisible = false;
+        CloseProfile();
         DrawerTitle.Text = title;
         DrawerText.Text = copy;
         SourcePicker.IsVisible = sources;
@@ -236,9 +248,8 @@ public sealed partial class MainWindow : Window
 
     private void CloseDrawer()
     {
-        CloseReview();
+        CloseProfile();
         Drawer.IsVisible = false;
-        ProfilePanel.IsVisible = false;
     }
 
     private void SetHeroArt(string? path)
@@ -251,11 +262,11 @@ public sealed partial class MainWindow : Window
 
     private void ShowGame()
     {
-        CloseReview();
+        CloseDrawer();
         if (Source is not { } source || Selection is not { } row)
         {
-            SetHeroArt(null);
-            GameSections.IsVisible = Badges.IsVisible = LaunchButton.IsVisible = Diagnostics.IsVisible = false;
+            Badges.IsVisible = LaunchButton.IsVisible = Diagnostics.IsVisible = false;
+            SyncLayoutContent();
             Headline.Text = Source is null ? "No Steam library found" : "No games match this view";
             Details.Text = Source is null ? "Open Steam once, then select Refresh. For a custom location, launch RHI with --steam-root."
                 : "Try another search or choose All below the cover shelf.";
@@ -267,14 +278,15 @@ public sealed partial class MainWindow : Window
         var game = row.Game;
         Headline.Text = row.Title;
         Details.Text = game.GameDirectory;
-        SetHeroArt(SteamArtwork.Find(source.Root, game.AppId, hero: true));
-        GameSections.IsVisible = Badges.IsVisible = LaunchButton.IsVisible = true;
+        Badges.IsVisible = LaunchButton.IsVisible = true;
+        SyncLayoutContent();
         SourceBadge.Text = source.Kind == SteamSourceKind.Flatpak ? "Steam Flatpak" : "Steam";
         var target = ProfileWorkflow.GetPinnedTarget(game.AppId);
         ArchitectureText.Text = target?.Architecture;
         ApiText.Text = target?.Api.ToString().Replace("DirectX", "DX", StringComparison.Ordinal);
         ApiBadge.IsVisible = ArchitectureBadge.IsVisible = target is not null;
-        ReshadeTile.IsEnabled = RenodxTile.IsEnabled = target is not null;
+        ReshadeTile.IsEnabled = RenodxTile.IsEnabled = TabsReshadeTile.IsEnabled = TabsRenodxTile.IsEnabled =
+            ClassicReshadeAction.IsEnabled = ClassicRenodxAction.IsEnabled = target is not null;
         Diagnostics.IsVisible = false;
         var access = RelevantLibraries(source, game);
         var issue = access.FirstOrDefault(library => library.Host != SteamHostAccess.Readable
@@ -300,6 +312,7 @@ public sealed partial class MainWindow : Window
     private void UpdateInventory()
     {
         RestoreButton.IsVisible = inventory?.Phase is TransactionPhase.Installed or TransactionPhase.Restoring;
+        LaunchButton.IsEnabled = inventory?.Phase == TransactionPhase.Installed;
         string state = inventory?.Phase switch
         {
             TransactionPhase.Installed => "Installed by RHI",
@@ -307,9 +320,11 @@ public sealed partial class MainWindow : Window
             TransactionPhase.Restoring => "Restoration interrupted",
             _ => ReshadeTile.IsEnabled ? "Not installed by RHI" : "No pinned profile"
         };
-        ReShadeState.Text = RenoDxState.Text = state;
-        var stateColor = inventory?.Phase == TransactionPhase.Installed ? "#5ECB7D" : "#A0AABB";
-        ReShadeState.Foreground = RenoDxState.Foreground = Brush.Parse(stateColor);
+        ReShadeState.Text = RenoDxState.Text = TabsReShadeState.Text = TabsRenoDxState.Text =
+            ClassicReShadeState.Text = ClassicRenoDxState.Text = state;
+        var stateColor = inventory?.Phase == TransactionPhase.Installed ? "#7FE0A0" : "#AEB7C7";
+        ReShadeState.Foreground = RenoDxState.Foreground = TabsReShadeState.Foreground = TabsRenoDxState.Foreground =
+            ClassicReShadeState.Foreground = ClassicRenoDxState.Foreground = Brush.Parse(stateColor);
         if (Source is { } source && Selection is { } row && inventory is { } current)
         {
             transactions[(source.Root, row.Game.AppId, row.Game.Library)] = current;
@@ -375,10 +390,48 @@ public sealed partial class MainWindow : Window
         FocusReview();
     }
 
+    private void ReviewLaunch()
+    {
+        if (inventory?.Phase != TransactionPhase.Installed)
+            return;
+        ShowProfile("Launch");
+        launching = true;
+        ProfileActions.IsVisible = false;
+        ReviewHeading.Text = "Launch through Steam";
+        ReviewText.Text = "Paste the options currently configured in Steam above. This uses the desktop’s default Steam client; check that it matches the selected source. RHI does not change the options.";
+        ConfirmLabel.Text = "Use this profile offline, in single-player, without active anti-cheat.";
+        ApplyButton.Content = "Launch";
+        ApplyButton.IsVisible = ConfirmCheck.IsVisible = ReviewPanel.IsVisible = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (launching)
+                CurrentOptions.Focus();
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     private async Task ApplyAsync()
     {
         if (Source is not { } source || Selection is not { } row || ConfirmCheck.IsChecked != true)
             return;
+        if (launching)
+        {
+            if (inventory?.Phase != TransactionPhase.Installed)
+                return;
+            string transactionId = inventory.Id;
+            string options = CurrentOptions.Text ?? "";
+            await RunAsync("Checking and handing off to Steam…", async () =>
+            {
+                var result = await Task.Run(async () =>
+                {
+                    await RequireFlatpakAccessAsync(source, row.Game.AppId);
+                    return await profiles.LaunchAsync(source.Root, row.Game.AppId, options,
+                        confirmedOffline: true, reviewedTransactionId: transactionId);
+                });
+                CloseDrawer();
+                Announce($"Handed {result.SteamUri} to the desktop Steam handler. Game loading is not verified.");
+            });
+            return;
+        }
         bool remove = restoring;
         var reviewed = plan;
         string? id = inventory?.Id;
@@ -390,13 +443,7 @@ public sealed partial class MainWindow : Window
             {
                 if (remove)
                     return profiles.Remove(source.Root, row.Game.AppId, id);
-                if (source.Kind == SteamSourceKind.Flatpak)
-                {
-                    var refreshed = (await SteamDiscovery.DiscoverAsync(source.Root)).Sources.Single();
-                    var current = refreshed.Scan.Games.SingleOrDefault(item => item.AppId == row.Game.AppId);
-                    if (current is null || !FlatpakCanUse(refreshed, current))
-                        throw new IOException("Steam Flatpak access changed. Check Library access and review a new plan.");
-                }
+                await RequireFlatpakAccessAsync(source, row.Game.AppId);
                 return await profiles.InstallReviewedAsync(reviewed!, confirmedOffline: true);
             });
             inventory = result.Inventory;
@@ -422,6 +469,16 @@ public sealed partial class MainWindow : Window
             CloseReview();
     }
 
+    private static async Task RequireFlatpakAccessAsync(SteamSource source, uint appId)
+    {
+        if (source.Kind != SteamSourceKind.Flatpak)
+            return;
+        var refreshed = (await SteamDiscovery.DiscoverAsync(source.Root)).Sources.Single();
+        var games = refreshed.Scan.Games.Where(item => item.AppId == appId).Take(2).ToArray();
+        if (games.Length != 1 || !FlatpakCanUse(refreshed, games[0]))
+            throw new IOException("Steam Flatpak access or installation changed. Check Library access and review again.");
+    }
+
     private void FocusReview()
     {
         // The confirmation may be below the scroll viewport at small window sizes.
@@ -438,7 +495,8 @@ public sealed partial class MainWindow : Window
     private void CloseReview()
     {
         plan = null;
-        restoring = false;
+        restoring = launching = false;
+        ProfileActions.IsVisible = true;
         ReviewPanel.IsVisible = ProposedOptions.IsVisible = ConfirmCheck.IsVisible = ApplyButton.IsVisible = false;
         ConfirmCheck.IsChecked = false;
     }
@@ -450,7 +508,7 @@ public sealed partial class MainWindow : Window
         if (busy)
             return false;
         busy = BusyBar.IsVisible = true;
-        Workspace.IsEnabled = RefreshButton.IsEnabled = AccessButton.IsEnabled = ModsButton.IsEnabled = HelpButton.IsEnabled = false;
+        Workspace.IsEnabled = HeaderActions.IsEnabled = ModsButton.IsEnabled = false;
         Announce(pending);
         try
         {
@@ -467,7 +525,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             busy = BusyBar.IsVisible = false;
-            Workspace.IsEnabled = RefreshButton.IsEnabled = AccessButton.IsEnabled = ModsButton.IsEnabled = HelpButton.IsEnabled = true;
+            Workspace.IsEnabled = HeaderActions.IsEnabled = ModsButton.IsEnabled = true;
         }
     }
 

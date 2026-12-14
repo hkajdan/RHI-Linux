@@ -149,14 +149,16 @@ public sealed class ProfileWorkflow
     }
 
     public async Task<ProfileLaunch> LaunchAsync(string steamRoot, uint appId, string? currentOptions, bool confirmedOffline,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, string? reviewedTransactionId = null)
     {
         ConfirmOffline(confirmedOffline);
         var target = Resolve(steamRoot, appId, currentOptions);
         CheckSafetyCollisions(target);
         if (target.Preview.SteamOptions.Status != SteamOptionStatus.AlreadyConfigured)
             throw new TransactionRefusedException("Set the reviewed launch options in Steam first and pass the resulting value.");
-        EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
+        var inventory = EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
+        if (reviewedTransactionId is not null && reviewedTransactionId != inventory.Id)
+            throw new TransactionRefusedException("The installed transaction changed. Review the current profile before launching.");
         var uri = new Uri(FormattableString.Invariant($"steam://rungameid/{appId}"));
         return new(uri, await launch(uri, cancellation));
     }

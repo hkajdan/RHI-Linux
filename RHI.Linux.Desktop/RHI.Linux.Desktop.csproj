@@ -10,5 +10,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
     <ProjectReference Include="../RHI.Linux/RHI.Linux.csproj" />
     <AvaloniaResource Include="../RenoDXCommander/icon.ico" Link="Assets/icon.ico" />
+    <AvaloniaResource Include="../RenoDXCommander/Assets/icons/steam.ico" Link="Assets/steam.ico" />
   </ItemGroup>
 </Project>

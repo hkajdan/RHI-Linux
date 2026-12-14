@@ -56,7 +56,11 @@ public sealed class ProfileWorkflowTests : IDisposable
 
         await Assert.ThrowsAsync<TransactionRefusedException>(() => workflow.LaunchAsync(Root, appId, current, true));
         Assert.Empty(opened);
-        var dispatch = await workflow.LaunchAsync(Root, appId, preview.SteamOptions.Proposal, true);
+        await Assert.ThrowsAsync<TransactionRefusedException>(() =>
+            workflow.LaunchAsync(Root, appId, preview.SteamOptions.Proposal, true, reviewedTransactionId: "stale"));
+        Assert.Empty(opened);
+        var dispatch = await workflow.LaunchAsync(Root, appId, preview.SteamOptions.Proposal, true,
+            reviewedTransactionId: result.Inventory.Id);
         Assert.Equal($"steam://rungameid/{appId}", dispatch.SteamUri.AbsoluteUri);
         Assert.Equal(SteamDispatchStatus.HandlerExited, dispatch.DispatchStatus);
         Assert.Equal(dispatch.SteamUri, Assert.Single(opened));

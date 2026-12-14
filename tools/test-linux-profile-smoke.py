@@ -13,6 +13,7 @@ CLI = ["dotnet", "run", "--no-build", "--project", "RHI.Linux.Cli", "--", "profi
 PROFILES = (
     (220240, "bin/farcry3_d3d11.exe", 0x14C),
     (1462040, "End/Binaries/Win64/ff7remake_.exe", 0x8664),
+    (1771300, "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe", 0x8664),
 )
 
 

@@ -23,6 +23,7 @@ public sealed class ProfileWorkflowTests : IDisposable
     [Theory]
     [InlineData(220240u, false, GraphicsApiType.DirectX11)]
     [InlineData(1462040u, true, GraphicsApiType.DirectX12)]
+    [InlineData(1771300u, true, GraphicsApiType.DirectX12)]
     public async Task ExtractsPinnedBitnessAndAppliesAndRollsBackOnFixturesOnly(uint appId, bool x64, GraphicsApiType api)
     {
         var fixture = CreateProfile(appId, x64, api);

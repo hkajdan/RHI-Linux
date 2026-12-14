@@ -25,6 +25,7 @@ public sealed class ProfileWorkflowTests : IDisposable
     [InlineData(220240u, false, GraphicsApiType.DirectX11)]
     [InlineData(1462040u, true, GraphicsApiType.DirectX12)]
     [InlineData(1771300u, true, GraphicsApiType.DirectX12)]
+    [InlineData(632360u, true, GraphicsApiType.DirectX11)]
     public async Task ExtractsPinnedBitnessAndAppliesAndRollsBackOnFixturesOnly(uint appId, bool x64, GraphicsApiType api)
     {
         var fixture = CreateProfile(appId, x64, api);
@@ -37,7 +38,9 @@ public sealed class ProfileWorkflowTests : IDisposable
         Assert.Equal(x64 ? "x64" : "x86", preview.Architecture);
         Assert.Equal(fixture.Executable, preview.Executable);
         Assert.Equal(current, preview.SteamOptions.Original);
-        Assert.Equal("WINEDLLOVERRIDES=\"dxgi=n,b\" " + current, preview.SteamOptions.Proposal);
+        var expectedOptions = fixture.Profile.RequiredGameArgument is { } arg
+            ? current.Replace("%command%", "%command% " + arg, StringComparison.Ordinal) : current;
+        Assert.Equal("WINEDLLOVERRIDES=\"dxgi=n,b\" " + expectedOptions, preview.SteamOptions.Proposal);
         Assert.Equal(SteamOptionStatus.Proposed, preview.SteamOptions.Status);
         Assert.Empty(preview.OccupiedTargets);
         Assert.Empty(downloaded);
@@ -177,6 +180,16 @@ public sealed class ProfileWorkflowTests : IDisposable
         Assert.Equal(input, change.Original);
         Assert.Equal(status, change.Status);
         Assert.Equal(proposal, change.Proposal);
+    }
+
+    [Fact]
+    public void AddsTheRequiredUnityRendererOnceAndRefusesContradictoryOptions()
+    {
+        const string required = "-force-d3d11";
+        var proposed = SteamLaunchOptions.Propose("dxgi.dll", "-logFile output.log", required);
+        Assert.Equal("WINEDLLOVERRIDES=\"dxgi=n,b\" %command% -force-d3d11 -logFile output.log", proposed.Proposal);
+        Assert.Equal(SteamOptionStatus.AlreadyConfigured, SteamLaunchOptions.Propose("dxgi.dll", proposed.Proposal, required).Status);
+        Assert.Equal(SteamOptionStatus.ManualReview, SteamLaunchOptions.Propose("dxgi.dll", "-force-d3d12", required).Status);
     }
 
     private sealed record Fixture(RenoDxProfile Profile, string Executable, string Destination, byte[] Installer,

@@ -47,7 +47,7 @@ public sealed class ProfileWorkflow
     public async Task<ProfileAssetCheck> VerifyAssetsAsync(uint appId, CancellationToken cancellation = default)
     {
         var profile = select(appId);
-        await LoadArtifacts(profile, cancellation);
+        using var payloads = await LoadArtifacts(profile, cancellation);
         return new(appId, ProfileCatalog.ReShadeVersion, profile.Installer.Sha256, Files(profile, null));
     }
 
@@ -62,15 +62,18 @@ public sealed class ProfileWorkflow
         CheckInstall(target);
         if (target.Preview.OccupiedTargets.Count > 0)
             return new(false, EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope)));
-        var payloads = await LoadArtifacts(target.Profile, cancellation);
+        using var payloads = await LoadArtifacts(target.Profile, cancellation);
         cancellation.ThrowIfCancellationRequested();
 
         var current = Resolve(steamRoot, appId, currentOptions);
         if (current.Scope != target.Scope)
             throw new TransactionRefusedException("The chosen installation or prefix changed during download.");
         CheckInstall(current);
-        return store.Apply(new(current.Scope, [new(current.Profile.Proxy, payloads.ReShade),
-            new(current.Profile.RenoDx.FileName, payloads.RenoDx)]));
+        return store.ApplyPrepared(current.Scope,
+        [
+            new(current.Profile.Proxy, current.Profile.ReShade.Size, current.Profile.ReShade.Sha256, payloads.OpenReShade),
+            new(current.Profile.RenoDx.FileName, current.Profile.RenoDx.Size, current.Profile.RenoDx.Sha256, payloads.OpenRenoDx)
+        ]);
     }
 
     public TransactionResult Resume(string steamRoot, uint appId, bool confirmedOffline)
@@ -140,7 +143,7 @@ public sealed class ProfileWorkflow
         if (!restoring && root.Names().Concat(names).Any(AntiCheatMarkers.Contains))
             throw new TransactionRefusedException("Anti-cheat files were found; this offline profile must not be used.");
         var configs = names.Where(ReShadeConfigs.Contains).Order(StringComparer.Ordinal).ToArray();
-        var options = SteamLaunchOptions.Propose(profile.Proxy, currentOptions);
+        var options = SteamLaunchOptions.Propose(profile.Proxy, currentOptions, profile.RequiredGameArgument);
         var risks = new List<string>
         {
             "offline-only; no anti-cheat bypass or detection guarantee",
@@ -208,9 +211,19 @@ public sealed class ProfileWorkflow
     private async Task<VerifiedProfileArtifacts> LoadArtifacts(RenoDxProfile profile, CancellationToken cancellation)
     {
         var payloads = await fetch(profile, cancellation);
-        ProfileArtifacts.ValidateDll(profile.ReShade, payloads.ReShade);
-        ProfileArtifacts.ValidateDll(profile.RenoDx, payloads.RenoDx);
-        return payloads;
+        try
+        {
+            using var reshade = payloads.OpenReShade();
+            using var addon = payloads.OpenRenoDx();
+            ProfileArtifacts.ValidateDll(profile.ReShade, reshade);
+            ProfileArtifacts.ValidateDll(profile.RenoDx, addon);
+            return payloads;
+        }
+        catch
+        {
+            payloads.Dispose();
+            throw;
+        }
     }
 
     private static async Task<VerifiedProfileArtifacts> FetchOfficialAsync(RenoDxProfile profile, CancellationToken cancellation)

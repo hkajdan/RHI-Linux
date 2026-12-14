@@ -6,7 +6,7 @@ namespace RHI.Linux.Profiles;
 internal sealed record ArtifactPin(Uri Url, int Size, string Sha256);
 internal sealed record DllPin(string FileName, int Size, string Sha256, MachineType Machine);
 internal sealed record RenoDxProfile(uint AppId, string Name, string Executable, GraphicsApiType Api,
-    string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx);
+    string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx, string? RequiredGameArgument = null);
 
 internal static class ProfileCatalog
 {
@@ -34,6 +34,12 @@ internal static class ProfileCatalog
             ReShade64,
             new(new("https://renodx.com/renodx-kingdomcome2.addon64"), 2220032, "a2a1c37fbfde8f0e3d11c5c07b60118d211959ae32e4123b474dfc1492b55db3"),
             new("renodx-kingdomcome2.addon64", 2220032, "a2a1c37fbfde8f0e3d11c5c07b60118d211959ae32e4123b474dfc1492b55db3", MachineType.x64)),
+        632360 => new(632360, "Risk of Rain 2 (DX11, single-player only)", "Risk of Rain 2.exe",
+            GraphicsApiType.DirectX11, "dxgi.dll", Installer,
+            ReShade64,
+            new(new("https://notvoosh.github.io/renodx/renodx-unityengine.addon64"), 155663360, "498544ea30a74fe2c5638912206237d4c6c60264441a002c034540728f254dde"),
+            new("renodx-unityengine.addon64", 155663360, "498544ea30a74fe2c5638912206237d4c6c60264441a002c034540728f254dde", MachineType.x64),
+            "-force-d3d11"),
         _ => throw new InvalidDataException("This AppID has no approved S04 profile.")
     };
 }

@@ -33,8 +33,8 @@ public static class Checks
         try
         {
             var root = Path.GetDirectoryName(manifestPath)!;
-            var service = Path.Combine(root, "RenoDXCommander", "Services", "ManifestService.cs");
-            var model = Path.Combine(root, "RenoDXCommander", "Models", "RemoteManifest.cs");
+            var service = Path.Combine(root, "RHI.Core", "Services", "ManifestCatalog.cs");
+            var model = Path.Combine(root, "RHI.Core", "Models", "RemoteManifest.cs");
             if (File.Exists(service) && File.Exists(model))
             {
                 var svc = File.ReadAllText(service);

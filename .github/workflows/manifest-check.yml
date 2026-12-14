@@ -11,8 +11,8 @@ on:
       - dlss_manifest.json
       - optiscaler_presets.json
       - tools/check-manifest.py
-      - RenoDXCommander/Services/ManifestService.cs
-      - RenoDXCommander/Models/RemoteManifest.cs
+      - RHI.Core/Services/ManifestCatalog.cs
+      - RHI.Core/Models/RemoteManifest.cs
   pull_request:
     paths:
       - manifest.json

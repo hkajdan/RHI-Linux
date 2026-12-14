@@ -38,7 +38,7 @@ Saving only changes the characters you edited: no reformatting, re-sorting or re
 | `UI/GlobalEditor.cs` | Global settings pages |
 | `UI/MainWindow.cs` | Window, game list, save, review, checks, dialogs |
 | `UI/MainWindow.Push.cs`, `Services/Git.cs` | Push to GitHub (commit through a temporary index, push, rebase and retry) and the patch note insert |
-| `Services/Checks.cs` | Manifest checks (reads the case-insensitive field list from `RenoDXCommander/Services/ManifestService.cs`) |
+| `Services/Checks.cs` | Manifest checks (reads the case-insensitive field list from `RHI.Core/Services/ManifestCatalog.cs`) |
 
 **Adding a new manifest field:** add a `GameField` to the right group in `Catalog.cs` (and to `ListKeys` if it's a list of game names), or a section to `UI/GlobalEditor.cs` for a global field. Fields that aren't listed can still be edited under Raw JSON.
 

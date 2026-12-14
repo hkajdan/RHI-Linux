@@ -6,13 +6,13 @@ Fails on:
   - duplicate keys in the same object (the app silently keeps only the last one)
   - the same game name twice in a list (e.g. a game listed twice in dxvkBlacklist): harmless
     to the app, but almost always a copy-paste slip
-  - keys that differ only by case inside the fields ManifestService.Normalize() makes
+  - keys that differ only by case inside the fields ManifestCatalog.Normalize() makes
     case-insensitive: Normalize() throws and every user falls back to the stale cached manifest
 
 Case pairs in other fields are allowed: those lookups are exact, so some games need both
 spellings (e.g. "Dragon Quest VII Reimagined" / "DRAGON QUEST VII Reimagined").
 
-The case-insensitive field list is read from ManifestService.cs + RemoteManifest.cs, so it
+The case-insensitive field list is read from ManifestCatalog.cs + RemoteManifest.cs, so it
 stays in sync with the code.
 
 Usage: python tools/check-manifest.py            (from the repo root)
@@ -26,8 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFESTS = ["manifest.json", "dlss_manifest.json", "optiscaler_presets.json"]
-SERVICE = ROOT / "RenoDXCommander" / "Services" / "ManifestService.cs"
-MODEL = ROOT / "RenoDXCommander" / "Models" / "RemoteManifest.cs"
+SERVICE = ROOT / "RHI.Core" / "Services" / "ManifestCatalog.cs"
+MODEL = ROOT / "RHI.Core" / "Models" / "RemoteManifest.cs"
 
 
 def case_insensitive_fields():

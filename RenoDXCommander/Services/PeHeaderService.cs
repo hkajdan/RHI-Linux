@@ -2,82 +2,20 @@ using System.Security;
 
 namespace RenoDXCommander.Services;
 
-/// <summary>PE machine architecture values from the COFF header.</summary>
-public enum MachineType : ushort
-{
-    Native  = 0x0000,
-    I386    = 0x014C,
-    Itanium = 0x0200,
-    x64     = 0x8664,
-}
-
 public class PeHeaderService : IPeHeaderService
 {
-    private const int PeHeaderBufferSize = 4096;
-
-    /// <summary>
-    /// Reads the PE header of the given file and returns its MachineType.
-    /// Returns MachineType.Native on any error (missing file, invalid PE, I/O).
-    /// Reads at most 4096 bytes.
-    /// </summary>
     public MachineType DetectArchitecture(string exePath)
     {
         try
         {
             using var stream = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var buffer = new byte[PeHeaderBufferSize];
-            int bytesRead = stream.Read(buffer, 0, buffer.Length);
-
-            // Validate MZ signature at offset 0
-            if (bytesRead < 2 || buffer[0] != (byte)'M' || buffer[1] != (byte)'Z')
-            {
-                CrashReporter.Log($"[PeHeaderService] Invalid MZ signature in '{exePath}'");
-                return MachineType.Native;
-            }
-
-            // Read e_lfanew at offset 0x3C (Int32 — offset to PE header)
-            if (bytesRead < 0x3C + 4)
-            {
-                CrashReporter.Log($"[PeHeaderService] File too small to contain e_lfanew: '{exePath}'");
-                return MachineType.Native;
-            }
-
-            int peOffset = BitConverter.ToInt32(buffer, 0x3C);
-
-            // Validate PE signature at peOffset (bytes 'P','E',0,0)
-            if (peOffset < 0 || peOffset + 6 > bytesRead)
-            {
-                CrashReporter.Log($"[PeHeaderService] PE offset out of range ({peOffset}) in '{exePath}'");
-                return MachineType.Native;
-            }
-
-            if (buffer[peOffset] != (byte)'P' || buffer[peOffset + 1] != (byte)'E' ||
-                buffer[peOffset + 2] != 0 || buffer[peOffset + 3] != 0)
-            {
-                CrashReporter.Log($"[PeHeaderService] Invalid PE signature in '{exePath}'");
-                return MachineType.Native;
-            }
-
-            // Read Machine field at PE offset + 4 (UInt16)
-            ushort machineValue = BitConverter.ToUInt16(buffer, peOffset + 4);
-            var machineType = (MachineType)machineValue;
-
-            CrashReporter.Log($"[PeHeaderService] Detected {machineType} (0x{machineValue:X4}) for '{exePath}'");
-            return machineType;
-        }
-        catch (FileNotFoundException)
-        {
-            CrashReporter.Log($"[PeHeaderService] File not found: '{exePath}'");
-            return MachineType.Native;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-        {
-            CrashReporter.Log($"[PeHeaderService] I/O error reading '{exePath}': {ex.Message}");
-            return MachineType.Native;
+            var machine = PeHeaderReader.ReadMachine(stream);
+            CrashReporter.Log($"[PeHeaderService] Detected {machine} for '{exePath}'");
+            return machine;
         }
         catch (Exception ex)
         {
-            CrashReporter.Log($"[PeHeaderService] Unexpected error reading '{exePath}': {ex.Message}");
+            CrashReporter.Log($"[PeHeaderService] Error reading '{exePath}': {ex.Message}");
             return MachineType.Native;
         }
     }

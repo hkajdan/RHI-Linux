@@ -12,25 +12,8 @@ public partial class MainViewModel
 {
     // ── ReShade helpers ──────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Returns the ReShade DLL filename implied by the game's detected graphics APIs,
-    /// or <c>null</c> when the default <c>dxgi.dll</c> should be used.
-    /// DX9 takes precedence over OpenGL if both are present.
-    /// </summary>
-    internal static string? ResolveAutoReShadeFilename(HashSet<GraphicsApiType> detectedApis)
-    {
-        // DX11/DX12 take precedence — many games import d3d9.dll for legacy reasons
-        // even though they primarily use DX11/DX12.
-        if (detectedApis.Contains(GraphicsApiType.DirectX11) || detectedApis.Contains(GraphicsApiType.DirectX12))
-            return null; // fall through to default dxgi.dll
-        if (detectedApis.Contains(GraphicsApiType.DirectX9))
-            return "d3d9.dll";
-        if (detectedApis.Contains(GraphicsApiType.DirectX8))
-            return "d3d8.dll";
-        if (detectedApis.Count == 1 && detectedApis.Contains(GraphicsApiType.OpenGL))
-            return "opengl32.dll";
-        return null; // fall through to default dxgi.dll
-    }
+    internal static string? ResolveAutoReShadeFilename(HashSet<GraphicsApiType> detectedApis) =>
+        GraphicsApiRules.ResolveAutoReShadeFilename(detectedApis);
 
     private Task FlushUiQueueAsync()
     {

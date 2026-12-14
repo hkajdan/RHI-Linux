@@ -12,7 +12,7 @@ Une session Pi = un lot ci-dessous. Plusieurs sessions peuvent être nécessaire
 
 | Session | Dépendances | Résultat attendu | Statut |
 |---|---|---|---|
-| S01 | — | Scanner Steam local, lecture seule et CI Linux | À faire |
+| S01 | — | Scanner Steam local, lecture seule et CI Linux | Fait (validé localement) |
 | S02 | S01 | Catalogue et analyse PE partagés ; commande `plan` | À faire |
 | S03 | S02 | Transactions de fichiers et reprise après interruption | À faire |
 | S04 | S03 | Premier ReShade + RenoDX vérifié sous Proton | À faire |
@@ -89,4 +89,8 @@ Une session Pi = un lot ci-dessous. Plusieurs sessions peuvent être nécessaire
 
 ## Passation
 
-- **Préparation — fait :** fork `hkajdan/RHI-Linux` créé, branche locale `linux/main` au tag stable et remotes vérifiés. `devenv test` passe ; le shell utilise .NET SDK `10.0.403`, épinglé par `devenv.lock`. `git diff --check` passe sur le diff suivi. Aucun build RHI ni chantier S01 lancé. Prochaine action : S01, commencer par isoler la lecture VDF/ACF et choisir les fixtures.
+- **Préparation — fait :** fork `hkajdan/RHI-Linux` créé, branche de portage `linux/main` issue du tag stable, remotes vérifiés. `devenv test` passe ; le shell utilise .NET SDK `10.0.403`, épinglé par `devenv.lock`. Le socle a été publié avant S01 : `git diff --cached --check` puis `git commit` (`461279ef`), et `git push -u origin linux/main` avec le helper GitHub CLI après un premier échec HTTPS sans helper.
+- **S01 — fait (validé localement) :** `RHI.Linux/` (lecteur textuel KeyValues et adaptation Steam), `RHI.Linux.Cli/` (contrat JSON), `RHI.Linux.Tests/`, `tools/test-linux-scan.py`, [STEAM-SCAN.md](STEAM-SCAN.md), `.github/workflows/{ci,ci-linux}.yml` et `.gitignore` (artefacts .NET des trois projets). Le lecteur upstream était composé de recherches regex sans validation structurelle ; aucun code WinUI n'a été déplacé. Les filtres des deux workflows couvrent `linux/main` et `RHI.Core/**` pour la future extraction ; les étapes Windows sont inchangées.
+  - **Validation exécutée dans `devenv shell` :** `dotnet build RHI.Linux.Cli/RHI.Linux.Cli.csproj --verbosity minimal` (0 avertissement, 0 erreur) ; `dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj --verbosity minimal` (14/14) ; `python3 tools/test-linux-scan.py` (bibliothèque externe, chemins avec espaces, JSON identique sur deux scans, codes de sortie et instantané inchangé : arborescence, contenu, modes, tailles et mtimes). Tests unitaires : manifestes incomplets/invalides, préfixes absents/incertains/ambigus et AppID dupliqués.
+  - **Autres contrôles :** `git diff --check` et le contrôle équivalent des nouveaux fichiers (`git diff --no-index --check`) ne signalent rien après exclusion des artefacts .NET. `nix run nixpkgs#actionlint -- .github/workflows/ci.yml .github/workflows/ci-linux.yml` passe. `dotnet run --no-build --project RHI.Linux.Cli/RHI.Linux.Cli.csproj -- scan --steam-root "$HOME/.local/share/Steam" --json` (sortie agrégée par `jq`) a lu 21 manifestes réels sans diagnostic : 14 préfixes trouvés, 6 absents, 1 incertain. Aucun jeu lancé ni préfixe modifié.
+  - **Restant :** exécutions GitHub Actions Ubuntu et Windows non vérifiées tant que S01 reste local ; ni Flatpak ni préfixe personnalisé ne font partie de S01. Prochain pas, dans une nouvelle session et sur demande : S02, auditer les dépendances de `ManifestService`, des modèles/normaliseurs, de `PeHeaderService` et de `GraphicsApiDetector`.

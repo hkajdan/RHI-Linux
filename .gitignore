@@ -9,6 +9,12 @@ RHI.DropHelper/bin
 RHI.DropHelper/obj
 RHI.Cli/bin
 RHI.Cli/obj
+RHI.Linux/bin
+RHI.Linux/obj
+RHI.Linux.Cli/bin
+RHI.Linux.Cli/obj
+RHI.Linux.Tests/bin
+RHI.Linux.Tests/obj
 OPTI/
 downloads_tidyup.md
 

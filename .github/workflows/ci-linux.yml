@@ -1,0 +1,47 @@
+name: Build & Test Linux
+
+on:
+  push:
+    branches: [main, linux/main]
+    paths:
+      - "RHI.Linux/**"
+      - "RHI.Linux.Cli/**"
+      - "RHI.Linux.Tests/**"
+      - "RHI.Core/**"
+      - "Directory.Build.props"
+      - "tools/test-linux-scan.py"
+      - ".github/workflows/ci-linux.yml"
+  pull_request:
+    branches: [main, linux/main]
+    paths:
+      - "RHI.Linux/**"
+      - "RHI.Linux.Cli/**"
+      - "RHI.Linux.Tests/**"
+      - "RHI.Core/**"
+      - "Directory.Build.props"
+      - "tools/test-linux-scan.py"
+      - ".github/workflows/ci-linux.yml"
+
+concurrency:
+  group: ci-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build Linux CLI
+        run: dotnet build RHI.Linux.Cli/RHI.Linux.Cli.csproj --verbosity minimal
+
+      - name: Run Linux scanner unit tests
+        run: dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj --verbosity minimal
+
+      - name: Check CLI against a read-only scan fixture
+        run: python3 tools/test-linux-scan.py

@@ -2,19 +2,23 @@ name: Build & Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux/main]
     paths:
       - "RenoDXCommander/**"
       - "RenoDXCommander.Tests/**"
       - "RHI.Cli/**"
+      - "RHI.Core/**"
+      - "Directory.Build.props"
       - "tools/i18n.py"
       - ".github/workflows/ci.yml"
   pull_request:
-    branches: [main]
+    branches: [main, linux/main]
     paths:
       - "RenoDXCommander/**"
       - "RenoDXCommander.Tests/**"
       - "RHI.Cli/**"
+      - "RHI.Core/**"
+      - "Directory.Build.props"
       - "tools/i18n.py"
       - ".github/workflows/ci.yml"
 

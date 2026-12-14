@@ -15,6 +15,15 @@
 
 int main(void)
 {
+    if (GetEnvironmentVariableW(L"RHI_TEST_EXISTING_ASI", NULL, 0)) {
+        HMODULE input = LoadLibraryW(L"dinput8.dll");
+        HMODULE asi = LoadLibraryW(L"Fixture.asi");
+        if (!input || !asi || !GetProcAddress(input, "RhiAsiFixtureMarker") || !GetProcAddress(asi, "RhiAsiFixtureMarker")) {
+            fputs("expected game-local ASI fixture modules were not loaded\n", stderr);
+            return 1;
+        }
+        puts("asi-fixture=loaded");
+    }
     HMODULE loader = LoadLibraryW(L"vulkan-1.dll");
     if (!loader) { fprintf(stderr, "LoadLibrary: %lu\n", GetLastError()); return 1; }
     char path[MAX_PATH] = {0};

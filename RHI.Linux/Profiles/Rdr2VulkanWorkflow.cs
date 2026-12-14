@@ -7,8 +7,10 @@ using RenoDXCommander.Services;
 
 namespace RHI.Linux.Profiles;
 
+public sealed record Rdr2PreservedMod(string Name, string? LinkTarget, string Sha256, int Size);
 public sealed record Rdr2VulkanPreview(uint AppId, string GameDirectory, string Prefix, SteamOptionChange SteamOptions,
-    IReadOnlyList<ProfileFile> Files, IReadOnlyList<string> Blockers, string ReviewToken);
+    IReadOnlyList<ProfileFile> Files, IReadOnlyList<string> Blockers, string ReviewToken,
+    string? AsiSourceRoot, IReadOnlyList<Rdr2PreservedMod> PreservedAsiMods);
 
 /// <summary>Experimental, offline-only Steam profile for the pinned RDR2 Vulkan build.</summary>
 public sealed class Rdr2VulkanWorkflow
@@ -26,23 +28,24 @@ public sealed class Rdr2VulkanWorkflow
     internal Rdr2VulkanWorkflow(FileTransactionStore store, Func<Uri, CancellationToken, Task<SteamDispatchStatus>> dispatch) =>
         (this.store, this.dispatch) = (store, dispatch);
 
-    public Rdr2VulkanPreview Preview(string steamRoot, string? currentOptions)
+    public Rdr2VulkanPreview Preview(string steamRoot, string? currentOptions, string? asiSourceRoot = null)
     {
         var scope = Resolve(steamRoot);
-        return Review(scope, currentOptions);
+        return Review(scope, currentOptions, NormalizeAsiRoot(scope, asiSourceRoot));
     }
 
     public TransactionResult Install(string steamRoot, string currentOptions, string reviewToken, string reshadeZip,
-        string loaderZip, string addon, bool confirmedOffline)
+        string loaderZip, string addon, bool confirmedOffline, string? asiSourceRoot = null)
     {
         ProfileWorkflow.ConfirmOffline(confirmedOffline);
         var scope = Resolve(steamRoot);
-        var review = Review(scope, currentOptions);
+        var review = Review(scope, currentOptions, NormalizeAsiRoot(scope, asiSourceRoot));
         if (review.ReviewToken != reviewToken)
             throw new TransactionRefusedException("The installation, prefix, files or options changed. Review the Vulkan profile again.");
         if (review.Blockers.FirstOrDefault() is { } blocker)
             throw new TransactionRefusedException(blocker);
-        return Rdr2VulkanAssets.ApplyVerified(store, scope, reshadeZip, loaderZip, addon);
+        return Rdr2VulkanAssets.ApplyVerified(store, scope, reshadeZip, loaderZip, addon, review.AsiSourceRoot,
+            review.AsiSourceRoot is null ? null : AsiFingerprint(review.PreservedAsiMods));
     }
 
     public TransactionInventory? Inventory(string steamRoot)
@@ -58,7 +61,7 @@ public sealed class Rdr2VulkanWorkflow
         var inventory = RequireOwned(scope, store.Inventory(scope));
         RequireReviewed(inventory, reviewedId);
         if (inventory.Phase == TransactionPhase.Applying)
-            CheckRuntime(scope);
+            CheckRuntime(scope, inventory);
         return store.Resume(scope, inventory.Id);
     }
 
@@ -75,10 +78,12 @@ public sealed class Rdr2VulkanWorkflow
     {
         ProfileWorkflow.ConfirmOffline(confirmedOffline);
         var scope = Resolve(steamRoot);
-        CheckRuntime(scope);
+        var published = RequireOwned(scope, store.PublishedInventory(scope));
+        RequireReviewed(published, reviewedId);
+        CheckRuntime(scope, published);
         return store.WithVerifiedInstallation(scope, (game, inventory) =>
         {
-            RequireReviewed(RequireOwned(scope, inventory), reviewedId);
+            RequireReviewed(RequireOwned(scope, inventory), published.Id);
             if (game.Names().Any(ProfileConfiguration.IsReShadeConfig))
                 throw new TransactionRefusedException("A ReShade INI already exists. It will not be overwritten.");
             // End, not Home (the Rockstar overlay uses Home). ReShade may rewrite this user-owned INI.
@@ -95,11 +100,12 @@ public sealed class Rdr2VulkanWorkflow
     {
         ProfileWorkflow.ConfirmOffline(confirmedOffline);
         var scope = Resolve(steamRoot);
-        CheckRuntime(scope);
-        if (SteamLaunchOptions.ProposeRdr2Vulkan(currentOptions).Status != SteamOptionStatus.AlreadyConfigured)
-            throw new TransactionRefusedException("Apply the reviewed Vulkan launch options in Steam first and pass the actual options.");
         var published = RequireOwned(scope, store.PublishedInventory(scope));
         RequireReviewed(published, reviewedId);
+        CheckRuntime(scope, published);
+        if (SteamLaunchOptions.ProposeRdr2Vulkan(currentOptions, published.Profile!.PreservedAsiRoot is not null).Status
+            != SteamOptionStatus.AlreadyConfigured)
+            throw new TransactionRefusedException("Apply the reviewed Vulkan launch options in Steam first and pass the actual options.");
         store.WithVerifiedInstallation(scope, (game, inventory) =>
         {
             if (RequireOwned(scope, inventory).Id != published.Id)
@@ -140,9 +146,10 @@ public sealed class Rdr2VulkanWorkflow
         };
     }
 
-    private static Rdr2VulkanPreview Review(TransactionScope scope, string? currentOptions)
+    private static Rdr2VulkanPreview Review(TransactionScope scope, string? currentOptions, string? asiRoot)
     {
-        var blockers = RuntimeBlockers(scope).ToList();
+        List<Rdr2PreservedMod> preserved = [];
+        var blockers = RuntimeBlockers(scope, asiRoot, preserved);
         using var game = OpenChecked(scope);
         var names = game.Names().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var targets = Rdr2VulkanAssets.DescribeTargets();
@@ -151,7 +158,7 @@ public sealed class Rdr2VulkanWorkflow
                 blockers.Add($"Target already exists: {file.Path}.");
         if (names.Any(ProfileConfiguration.IsReShadeConfig))
             blockers.Add("A ReShade INI already exists. Review it manually; this profile will not overwrite it.");
-        var options = SteamLaunchOptions.ProposeRdr2Vulkan(currentOptions);
+        var options = SteamLaunchOptions.ProposeRdr2Vulkan(currentOptions, asiRoot is not null);
         if (options.Proposal is null)
             blockers.Add("Provide the current Steam options or resolve conflicts manually. No launch options are edited by RHI.");
         using var proton = LinuxTransactionDirectory.Open(scope.PrefixDirectory!);
@@ -162,20 +169,42 @@ public sealed class Rdr2VulkanWorkflow
         if (WineVulkanRegistration.Inspect(WineVulkanRegistration.ReadHive(proton), name).IsRegistered)
             blockers.Add("The RHI Vulkan registry value already exists; it cannot be adopted.");
         var view = new Rdr2VulkanPreview(Rdr2VulkanAssets.AppId, scope.InstallationDirectory, scope.PrefixDirectory!, options,
-            targets.Select(file => file with { Path = Path.Combine(scope.InstallationDirectory, file.Path) }).ToArray(), blockers, "");
+            targets.Select(file => file with { Path = Path.Combine(scope.InstallationDirectory, file.Path) }).ToArray(), blockers, "",
+            asiRoot, preserved);
         var token = FileImage.Hash(JsonSerializer.SerializeToUtf8Bytes(new { scope.ExpectedInstallationIdentity, scope.ExpectedPrefixIdentity, view }));
         return view with { ReviewToken = token };
     }
 
     private const int MaxSettingsBytes = 1024 * 1024;
 
-    private static void CheckRuntime(TransactionScope scope)
+    private static void CheckRuntime(TransactionScope scope, TransactionInventory inventory)
     {
-        if (RuntimeBlockers(scope).FirstOrDefault() is { } blocker)
+        List<Rdr2PreservedMod> preserved = [];
+        string? root = NormalizeAsiRoot(scope, inventory.Profile!.PreservedAsiRoot);
+        if (RuntimeBlockers(scope, root, preserved).FirstOrDefault() is { } blocker)
             throw new TransactionRefusedException(blocker);
+        if (root is not null && AsiFingerprint(preserved) != inventory.Profile.PreservedAsiSha256)
+            throw new TransactionRefusedException("The preserved ASI files or links changed. Remove and review this profile again before launch.");
     }
 
-    private static IReadOnlyList<string> RuntimeBlockers(TransactionScope scope)
+    private static string AsiFingerprint(IReadOnlyList<Rdr2PreservedMod> preserved) =>
+        FileImage.Hash(JsonSerializer.SerializeToUtf8Bytes(preserved));
+
+    private static string? NormalizeAsiRoot(TransactionScope scope, string? root)
+    {
+        if (root is null)
+            return null;
+        if (!Path.IsPathFullyQualified(root))
+            throw new TransactionRefusedException("Select an absolute directory for the preserved ASI sources.");
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        if (root == "/" || new[] { scope.InstallationDirectory, scope.PrefixDirectory! }.Any(path => root == path
+            || path.StartsWith(root + "/", StringComparison.Ordinal) || root.StartsWith(path + "/", StringComparison.Ordinal)))
+            throw new TransactionRefusedException("The ASI source directory must be separate from the game and prefix.");
+        using var checkedRoot = LinuxTransactionDirectory.Open(root);
+        return root;
+    }
+
+    private static List<string> RuntimeBlockers(TransactionScope scope, string? asiRoot, List<Rdr2PreservedMod> preserved)
     {
         var blockers = new List<string>();
         using var game = OpenChecked(scope);
@@ -188,13 +217,51 @@ public sealed class Rdr2VulkanWorkflow
         foreach (var name in game.Names().Order(StringComparer.Ordinal))
         {
             var extension = Path.GetExtension(name);
-            if (ProfileWorkflow.IsAntiCheatMarker(name) || name.Contains("BattlEye", StringComparison.OrdinalIgnoreCase)
-                || ConflictingProxies.Contains(name) || extension.Equals(".asi", StringComparison.OrdinalIgnoreCase)
+            if (ProfileWorkflow.IsAntiCheatMarker(name) || name.Contains("BattlEye", StringComparison.OrdinalIgnoreCase))
+                blockers.Add($"Unvalidated coexistence: {name}. RHI will not remove it.");
+            else if (asiRoot is not null && (name.Equals("dinput8.dll", StringComparison.OrdinalIgnoreCase)
+                || extension.Equals(".asi", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (preserved.Count >= 32)
+                    throw new TransactionRefusedException("Too many existing ASI files to review.");
+                preserved.Add(InspectAsi(game, asiRoot, name));
+            }
+            else if (ConflictingProxies.Contains(name) || extension.Equals(".asi", StringComparison.OrdinalIgnoreCase)
                 || extension.StartsWith(".addon", StringComparison.OrdinalIgnoreCase)
                     && !name.Equals("renodx-rdr2vk.addon64", StringComparison.OrdinalIgnoreCase))
                 blockers.Add($"Unvalidated coexistence: {name}. RHI will not remove it.");
         }
+        if (asiRoot is not null && (preserved.Count < 2 || !preserved.Any(mod => mod.Name.Equals("dinput8.dll", StringComparison.OrdinalIgnoreCase))))
+            blockers.Add("Keeping ASI mods requires the existing dinput8.dll loader and at least one .asi file.");
         return blockers;
+    }
+
+    private static Rdr2PreservedMod InspectAsi(LinuxTransactionDirectory game, string approvedRoot, string name)
+    {
+        if (!ModPlanRules.IsSimpleFileName(name))
+            throw new TransactionRefusedException("An ASI file name is unsafe to review.");
+        string? target = game.ReadLinkIfPresent(name);
+        const int maxAsiBytes = 32 * 1024 * 1024;
+        FileImage? image;
+        if (target is null)
+            image = game.Read(name, maxAsiBytes, gameTarget: true);
+        else
+        {
+            if (!Path.IsPathFullyQualified(target) || Path.GetFullPath(target) != target
+                || !target.StartsWith(approvedRoot + "/", StringComparison.Ordinal) || Path.GetFileName(target) != name)
+                throw new TransactionRefusedException($"'{name}' does not link directly to the approved ASI source directory.");
+            using var source = LinuxTransactionDirectory.Open(Path.GetDirectoryName(target)!);
+            image = source.Read(name, maxAsiBytes, gameTarget: true);
+        }
+        if (image is null)
+            throw new TransactionRefusedException($"'{name}' disappeared during review.");
+        using var stream = new MemoryStream(image.Bytes, writable: false);
+        var machine = PeHeaderReader.ReadMachine(stream);
+        stream.Position = 0;
+        using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+        if (machine != MachineType.x64 || pe.PEHeaders.PEHeader is null || !pe.PEHeaders.IsDll)
+            throw new TransactionRefusedException($"'{name}' is not an ordinary x64 ASI module or DLL.");
+        return new(name, target, image.Sha256, image.Bytes.Length);
     }
 
     private static LinuxTransactionDirectory OpenChecked(TransactionScope scope)

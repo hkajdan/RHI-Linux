@@ -16,7 +16,13 @@ public sealed record TransactionFile(string Name, byte[] Payload, string? Expect
 public sealed record FileTransactionPlan(TransactionScope Scope, IReadOnlyList<TransactionFile> Files);
 internal sealed record PreparedTransactionFile(string Name, int Length, string Sha256, Func<Stream> Open, string? ExpectedSha256 = null);
 public enum TransactionPhase { Applying, Installed, Restoring, Removed, Updating }
-public sealed record TransactionProfile(uint AppId, string ReShadeVersion, string InstallerSha256);
+public sealed record TransactionProfile(uint AppId, string ReShadeVersion, string InstallerSha256)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreservedAsiRoot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreservedAsiSha256 { get; init; }
+}
 public sealed record TransactionOwnership(string Name, string? OriginalSha256, string InstalledSha256);
 public sealed record TransactionInventory(string Id, TransactionPhase Phase, int CompletedSteps, bool StepPending,
     IReadOnlyList<TransactionOwnership> Files)
@@ -495,7 +501,9 @@ public sealed class FileTransactionStore
                 || !journal.Files.Any(file => file is { Name: WineVulkanRegistration.ManifestName, Before: null }))
             || journal.Phase == TransactionPhase.Updating && (journal.Format != Version || journal.Profile is null)
             || journal.Profile is { } profile && (journal.Format != Version || profile.AppId == 0
-                || profile.ReShadeVersion is not { Length: > 0 and <= 80 } || !IsSha(profile.InstallerSha256)))
+                || profile.ReShadeVersion is not { Length: > 0 and <= 80 } || !IsSha(profile.InstallerSha256)
+                || (profile.PreservedAsiRoot is null ? profile.PreservedAsiSha256 is not null
+                    : !Path.IsPathFullyQualified(profile.PreservedAsiRoot) || !IsSha(profile.PreservedAsiSha256))))
             throw new TransactionRefusedException("The journal is invalid or describes a different scope.");
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

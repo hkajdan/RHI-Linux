@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using RHI.Linux.Profiles;
 using RHI.Linux.Transactions;
 using RHI.Shared.Tests;
@@ -60,6 +61,51 @@ public sealed class Rdr2VulkanWorkflowTests : IDisposable
         Assert.Equal("foreign ASI loader", File.ReadAllText(foreign));
         Assert.False(Directory.Exists(State));
         Assert.False(File.Exists(Path.Combine(Game, "vulkan-1.dll")));
+    }
+
+    [Fact]
+    public void PreservesReviewedAsiLinksAndCombinesTheExistingDinputOverride()
+    {
+        string sources = Directory.CreateDirectory(Path.Combine(fixture, "ASI sources")).FullName;
+        var dll = SharedCoreTests.MakePe(true, "kernel32.dll");
+        BinaryPrimitives.WriteUInt16LittleEndian(dll.AsSpan(0x96), 0x2002);
+        foreach (var name in new[] { "dinput8.dll", "Storyboard.asi" })
+        {
+            string target = Path.Combine(sources, name);
+            File.WriteAllBytes(target, dll);
+            File.CreateSymbolicLink(Path.Combine(Game, name), target);
+        }
+
+        const string options = "WINEDLLOVERRIDES=\"dinput8=n,b\" %command% -fixture";
+        var workflow = Workflow();
+        var review = workflow.Preview(Steam, options, sources);
+        Assert.Empty(review.Blockers);
+        Assert.Equal(2, review.PreservedAsiMods.Count);
+        Assert.All(review.PreservedAsiMods, mod => Assert.StartsWith(sources + "/", mod.LinkTarget));
+        Assert.Contains("WINEDLLOVERRIDES=\"dinput8=n,b;vulkan-1=n\" %command% -fixture", review.SteamOptions.Proposal);
+        Assert.Equal(SteamOptionStatus.AlreadyConfigured,
+            SteamLaunchOptions.ProposeRdr2Vulkan(review.SteamOptions.Proposal, keepAsi: true).Status);
+        Assert.Equal(SteamOptionStatus.ManualReview, workflow.Preview(Steam, "", sources).SteamOptions.Status);
+        Assert.NotEmpty(workflow.Preview(Steam, options).Blockers);
+        dll[^1] ^= 0x55;
+        File.WriteAllBytes(Path.Combine(sources, "Storyboard.asi"), dll);
+        Assert.Throws<TransactionRefusedException>(() => workflow.Install(Steam, options, review.ReviewToken,
+            "missing", "missing", "missing", confirmedOffline: true, asiSourceRoot: sources));
+        Assert.False(Directory.Exists(State));
+        Assert.False(File.Exists(Path.Combine(Game, "vulkan-1.dll")));
+    }
+
+    [Fact]
+    public void RefusesAnAsiLinkOutsideTheExplicitlyApprovedSources()
+    {
+        string sources = Directory.CreateDirectory(Path.Combine(fixture, "ASI sources")).FullName;
+        string outside = Path.Combine(fixture, "dinput8.dll");
+        File.WriteAllBytes(outside, [1]);
+        File.CreateSymbolicLink(Path.Combine(Game, "dinput8.dll"), outside);
+        Assert.Throws<TransactionRefusedException>(() => Workflow().Preview(Steam,
+            "WINEDLLOVERRIDES=\"dinput8=n,b\" %command%", sources));
+        Assert.False(Directory.Exists(State));
+        Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(outside));
     }
 
     [Theory]

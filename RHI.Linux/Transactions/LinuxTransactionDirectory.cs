@@ -262,6 +262,19 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         }
     }
 
+    internal string? ReadLinkIfPresent(string name)
+    {
+        byte[] destination = new byte[4096];
+        nint count = readlinkat(Fd(handle), name, destination, (nuint)destination.Length);
+        if (count < 0 && Marshal.GetLastPInvokeError() == 22) // EINVAL: ordinary non-link entry
+            return null;
+        if (count < 0)
+            throw Error("read preserved link", name);
+        if (count == destination.Length)
+            throw new TransactionRefusedException($"The preserved link '{name}' is too long.");
+        return new System.Text.UTF8Encoding(false, true).GetString(destination, 0, (int)count);
+    }
+
     internal void RequireDefaultWineZDrive()
     {
         using var drives = OpenFd(Fd(handle), "dosdevices", DirectoryFlag | NoFollow | CloseOnExec);

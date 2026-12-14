@@ -43,7 +43,7 @@ public static class Rdr2VulkanAssets
     }
 
     internal static TransactionResult ApplyVerified(FileTransactionStore store, TransactionScope scope,
-        string reShadeZip, string loaderZip, string addon)
+        string reShadeZip, string loaderZip, string addon, string? asiRoot = null, string? asiSha256 = null)
     {
         var payload = Load(reShadeZip, loaderZip, addon);
         var manifest = CreateManifest();
@@ -53,7 +53,11 @@ public static class Rdr2VulkanAssets
             Prepare(LoaderDll.FileName, payload.Loader, LoaderDll.Sha256),
             Prepare(AddonDll.FileName, payload.Addon, AddonDll.Sha256),
             Prepare(WineVulkanRegistration.ManifestName, manifest, FileImage.Hash(manifest))
-        ], new(AppId, $"nightly {Commit[..8]}", ReShadeArchive.Sha256), registerWineVulkanLayer: true);
+        ], new(AppId, $"nightly {Commit[..8]}", ReShadeArchive.Sha256)
+        {
+            PreservedAsiRoot = asiRoot,
+            PreservedAsiSha256 = asiSha256
+        }, registerWineVulkanLayer: true);
     }
 
     internal static ProfileFile[] DescribeTargets() =>

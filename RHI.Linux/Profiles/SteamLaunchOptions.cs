@@ -54,17 +54,24 @@ internal static partial class SteamLaunchOptions
         return new(SteamOptionStatus.ManualReview, current, null);
     }
 
-    internal static SteamOptionChange ProposeRdr2Vulkan(string? current)
+    internal static SteamOptionChange ProposeRdr2Vulkan(string? current, bool keepAsi = false)
     {
-        const string required = Rdr2VulkanAssets.ActivationVariable + "=1 RESHADE_DISABLE_GRAPHICS_HOOK=1 WINEDLLOVERRIDES=\"vulkan-1=n\"";
+        const string oldAsi = "WINEDLLOVERRIDES=\"dinput8=n,b\"";
+        string required = Rdr2VulkanAssets.ActivationVariable + "=1 RESHADE_DISABLE_GRAPHICS_HOOK=1 WINEDLLOVERRIDES=\""
+            + (keepAsi ? "dinput8=n,b;" : "") + "vulkan-1=n\"";
         if (current is null)
             return new(SteamOptionStatus.NeedsCurrentOptions, null, null);
         var trimmed = current.Trim();
         if (current.Length > 4096 || current.Any(c => char.IsControl(c) && c != '\t'))
             return new(SteamOptionStatus.ManualReview, current, null);
-        bool hasPrefix = trimmed.StartsWith(required + " ", StringComparison.Ordinal)
-            || trimmed.StartsWith(required + "\t", StringComparison.Ordinal);
-        string rest = hasPrefix ? trimmed[required.Length..].TrimStart() : trimmed;
+        static bool HasPrefix(string value, string prefix) => value.StartsWith(prefix + " ", StringComparison.Ordinal)
+            || value.StartsWith(prefix + "\t", StringComparison.Ordinal);
+        bool hasPrefix = HasPrefix(trimmed, required);
+        bool hasAsi = keepAsi && !hasPrefix && HasPrefix(trimmed, oldAsi);
+        if (keepAsi && !hasAsi && !hasPrefix)
+            return new(SteamOptionStatus.ManualReview, current, null); // never activate a previously disabled ASI loader
+        string rest = hasPrefix ? trimmed[required.Length..].TrimStart()
+            : hasAsi ? trimmed[oldAsi.Length..].TrimStart() : trimmed;
         var tokens = rest.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Any(token => token.StartsWith("RHI_VULKAN_", StringComparison.OrdinalIgnoreCase)
             || token.StartsWith("RESHADE_", StringComparison.OrdinalIgnoreCase)
@@ -78,8 +85,8 @@ internal static partial class SteamLaunchOptions
             return new(SteamOptionStatus.ManualReview, current, null);
         if (SimpleCommand().IsMatch(rest))
             return hasPrefix ? new(SteamOptionStatus.AlreadyConfigured, current, current)
-                : new(SteamOptionStatus.Proposed, current, required + " " + current);
-        if (!hasPrefix && (rest.Length == 0 || rest.StartsWith('-') && SimpleArguments().IsMatch(rest)))
+                : new(SteamOptionStatus.Proposed, current, required + " " + (hasAsi ? rest : current));
+        if (!keepAsi && !hasPrefix && (rest.Length == 0 || rest.StartsWith('-') && SimpleArguments().IsMatch(rest)))
             return new(SteamOptionStatus.Proposed, current, $"{required} {Command}" + (rest.Length == 0 ? "" : " " + current));
         return new(SteamOptionStatus.ManualReview, current, null);
     }

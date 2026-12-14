@@ -1,6 +1,6 @@
 # S08 — RDR2/Vulkan : vérification et sonde
 
-**Profil expérimental installable, jeu réel non validé.** La revue, l'installation, la configuration, le lancement simulé et le retrait ont été prouvés sur des fixtures Proton. RHI bloque l'installation en présence de proxys, d'ASI ou d'add-ons étrangers dont la coexistence n'a pas été validée. RDR2 AppID `1174180` utilise une chaîne Vulkan différente du proxy DXGI de KCD II. Le [guide RenoDX](https://github.com/clshortfuse/renodx/discussions/630) exige Vulkan (DX12 non pris en charge), une nightly ReShade avec add-ons et un add-on spécifique. Il recommande **End** pour éviter le conflit de **Home** avec Rockstar. Ses instructions de rendu HDR sous Windows ne constituent pas une validation HDR sous Linux.
+**Profil expérimental : installation et chargement confirmés dans RDR2, rendu et HDR confirmés par l’utilisateur ; retrait réel à tester.** La revue, l'installation, la configuration, le lancement simulé et le retrait ont été prouvés sur des fixtures Proton. RHI bloque l'installation en présence de proxys, d'ASI ou d'add-ons étrangers dont la coexistence n'a pas été validée. RDR2 AppID `1174180` utilise une chaîne Vulkan différente du proxy DXGI de KCD II. Le [guide RenoDX](https://github.com/clshortfuse/renodx/discussions/630) exige Vulkan (DX12 non pris en charge), une nightly ReShade avec add-ons et un add-on spécifique. Il recommande **End** pour éviter le conflit de **Home** avec Rockstar. Ses instructions de rendu HDR sous Windows ne constituent pas une validation HDR sous Linux.
 
 ## Artefacts épinglés
 
@@ -26,7 +26,17 @@ devenv shell -- dotnet run --project RHI.Linux.Cli -- profile verify-vulkan-asse
 
 Le CLI donne les mêmes actions avec `profile vulkan-preview|vulkan-install|vulkan-config-init|vulkan-launch|vulkan-resume|vulkan-remove|vulkan-inventory`. Exécuter `RHI.Linux.Cli` sans argument pour la syntaxe. Le jeton de revue lie les chemins, l'identité de l'installation et du préfixe, et les options proposées.
 
-**Sur l'installation RDR2 déjà inspectée**, le chargeur `dinput8.dll` et les fichiers `.asi` bloquent le profil. Ne pas les supprimer pour forcer le parcours : la coexistence n'a pas été prouvée. Premier essai réel uniquement en mode Histoire, sur une configuration sans conflit et avec accord sur le retour arrière.
+**Coexistence ASI expérimentale :** le refus reste le défaut. Pour conserver un chargeur `dinput8.dll` déjà activé, le CLI accepte `--keep-asi-from <répertoire source approuvé>` pendant la revue et l'installation. Il vérifie et mémorise les empreintes des DLL/ASI x64 et leurs éventuels liens directs vers ce répertoire, sans les modifier. La proposition conserve `dinput8=n,b` et ajoute `vulkan-1=n` au même override ; RHI ne réécrit pas les options Steam. Si un lien ou une cible change, la vérification avant lancement échoue. Le chargement simultané est validé sur fixture et observé pour une installation réelle (voir ci-dessous). Cela ne garantit pas la compatibilité avec d'autres ASI. Réserver ce profil au mode Histoire ; pour le retour arrière, fermer le jeu et Steam, retirer le profil RHI, puis restaurer les options d'origine.
+
+## Essai réel : niveaux de preuve
+
+| Niveau | Résultat pour GE-Proton 11-18, RTX 5080 (pilote 620.85) |
+|---|---|
+| Installé | Les quatre empreintes gérées et l'entrée du registre Wine ont été vérifiées après le lancement. Les cinq liens ASI/proxy et les octets de leurs cibles sont inchangés. |
+| Chargé | `ReShade.log` confirme ReShade `6.8.0.2` et RenoDX `0.2026.1202.331` dans `RDR2.exe` ; les logs ScriptHookRDR2 et VFS attestent l'activité des ASI au même lancement. |
+| Image correcte | Confirmée visuellement par l’utilisateur. L’ouverture de l’overlay avec End n’est pas confirmée. |
+| HDR confirmé | Confirmé par l’utilisateur sur cette installation. Le log atteste séparément une swapchain Vulkan 3840×2160 et un runtime `hdr10_st2084`. |
+| Retrait | Testé sur fixtures ; à tester sur l’installation réelle. Profil laissé installé à la demande de l’utilisateur. |
 
 ## Preuve sur fixture
 
@@ -59,4 +69,4 @@ Le backend interne prépare les trois DLL vérifiées et un manifeste `RHI-ReSha
 
 Sur une fixture Wine Staging 11.21, le moteur a installé les **vrais artefacts épinglés** et Wine a lu la valeur du registre. La sonde a créé sa swapchain et chargé ReShade/RenoDX seulement avec l'activation, puis RHI a supprimé les quatre fichiers gérés et sa valeur. L'exécutable de sonde, le marqueur de DLL étrangère, l'INI, le journal et une valeur étrangère ajoutée par Wine sont restés intacts au retrait. Les arrêts forcés avant et après publication du registre sont également testés. Ce test ne charge pas les ASI de RDR2.
 
-L'option `--managed` du script de sonde réutilise le CLI de RHI sur une fixture Steam et un faux gestionnaire d'URI. Le parcours complet (conflit ASI refusé sans écriture, revue, installation, INI, remise de l'URI, chargement de la sonde, retrait) passe sous Proton 11.0-3 et GE‑Proton 11‑18. Ce n'est pas un lancement du vrai jeu ou du Rockstar Launcher ; coexistence, rendu et HDR restent non validés. Aucun autre profil S08 n'est déduit de cette preuve.
+L'option `--managed` du script de sonde réutilise le CLI de RHI sur une fixture Steam et un faux gestionnaire d'URI. Le parcours complet (conflit ASI refusé sans écriture, revue, installation, INI, remise de l'URI, chargement de la sonde, retrait) passe sous Proton 11.0-3 et GE‑Proton 11‑18. Avec `--asi-fixture-dll <DLL compilée depuis tools/fixtures/asi-probe.c>`, le test vérifie aussi le chargement des deux modules factices et que le retrait préserve leurs liens et leurs octets. La variante passe sur GE-Proton 11-18 et sur la distribution Steam Proton 11.0. Aucun autre profil S08 n'est déduit de cette preuve.

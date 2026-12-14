@@ -1,7 +1,7 @@
 using RHI.Linux.Profiles;
 
 internal sealed record VulkanProfileCommand(string Verb, string SteamRoot, string? Options, string? ReviewToken,
-    string? ReShadeZip, string? LoaderZip, string? Addon, bool ConfirmedOffline)
+    string? ReShadeZip, string? LoaderZip, string? Addon, bool ConfirmedOffline, string? AsiSourceRoot)
 {
     internal static VulkanProfileCommand? Parse(string[] args)
     {
@@ -19,7 +19,7 @@ internal sealed record VulkanProfileCommand(string Verb, string SteamRoot, strin
                 if (!flags.Add(key)) return null;
             }
             else if (key is not ("--steam-root" or "--steam-options" or "--review-token"
-                or "--reshade-zip" or "--loader-zip" or "--renodx-addon") || ++i >= args.Length
+                or "--reshade-zip" or "--loader-zip" or "--renodx-addon" or "--keep-asi-from") || ++i >= args.Length
                 || !values.TryAdd(key, args[i]))
                 return null;
         }
@@ -40,7 +40,10 @@ internal sealed record VulkanProfileCommand(string Verb, string SteamRoot, strin
             || !IsValue(reshade) || !IsValue(loader) || !IsValue(addon)
             : token is not null || reshade is not null || loader is not null || addon is not null)
             return null;
-        return new(verb, root, options, token, reshade, loader, addon, flags.Contains("--confirm-offline"));
+        var asiRoot = values.GetValueOrDefault("--keep-asi-from");
+        if (asiRoot is not null && (!(preview || install) || !IsValue(asiRoot)))
+            return null;
+        return new(verb, root, options, token, reshade, loader, addon, flags.Contains("--confirm-offline"), asiRoot);
     }
 
     private static bool IsValue(string? value) => !string.IsNullOrWhiteSpace(value)
@@ -51,8 +54,8 @@ internal sealed record VulkanProfileCommand(string Verb, string SteamRoot, strin
         var workflow = new Rdr2VulkanWorkflow();
         return Verb switch
         {
-            "vulkan-preview" => workflow.Preview(SteamRoot, Options),
-            "vulkan-install" => workflow.Install(SteamRoot, Options!, ReviewToken!, ReShadeZip!, LoaderZip!, Addon!, ConfirmedOffline),
+            "vulkan-preview" => workflow.Preview(SteamRoot, Options, AsiSourceRoot),
+            "vulkan-install" => workflow.Install(SteamRoot, Options!, ReviewToken!, ReShadeZip!, LoaderZip!, Addon!, ConfirmedOffline, AsiSourceRoot),
             "vulkan-inventory" => new { AppId = 1174180, Inventory = workflow.Inventory(SteamRoot) },
             "vulkan-config-init" => new { Path = workflow.InitializeSettings(SteamRoot, ConfirmedOffline) },
             "vulkan-launch" => await workflow.LaunchAsync(SteamRoot, Options!, ConfirmedOffline),
@@ -70,5 +73,6 @@ internal sealed record VulkanProfileCommand(string Verb, string SteamRoot, strin
         Console.Error.WriteLine("       profile vulkan-config-init|vulkan-resume|vulkan-remove --steam-root <path> --confirm-offline --json");
         Console.Error.WriteLine("       profile vulkan-launch --steam-root <path> --steam-options <current string> --confirm-offline --json");
         Console.Error.WriteLine("       profile vulkan-inventory --steam-root <path> --json");
+        Console.Error.WriteLine("       vulkan-preview and vulkan-install: [--keep-asi-from <approved source directory>]");
     }
 }

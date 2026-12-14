@@ -126,7 +126,7 @@ def check(args, base):
                 if args.proton_dir:
                     env["STEAM_COMPAT_INSTALL_PATH"] = str(game)
                 if args.managed:
-                    check_managed(base, steam, prefix, game, assets, wine, server, env)
+                    check_managed(base, steam, prefix, game, assets, wine, server, env, args.asi_fixture_dll)
                     return
                 exe = game / "rhi-vulkan-probe.exe"
                 run([*wine, "reg", "add", KEY, "/v", MANIFEST, "/t", "REG_DWORD", "/d", "0", "/f"], env=env, timeout=60)
@@ -163,7 +163,7 @@ def check(args, base):
                         xvfb.terminate()
 
 
-def check_managed(base, steam, prefix, game, assets, wine, server, env):
+def check_managed(base, steam, prefix, game, assets, wine, server, env, asi_fixture):
     apps = steam / "steamapps"
     (apps / "libraryfolders.vdf").write_text('"libraryfolders" {}', encoding="utf-8")
     (apps / "appmanifest_1174180.acf").write_text(
@@ -200,11 +200,29 @@ def check_managed(base, steam, prefix, game, assets, wine, server, env):
         raise RuntimeError("Blocked RDR2 installation did not fail before writing")
     foreign.unlink()  # only the artificial marker created above
 
-    review = profile("preview", "--steam-options", "")
+    asi_links = {}
+    original_options = ""
+    if asi_fixture:
+        sources = base / "approved ASI sources"
+        sources.mkdir()
+        for name in ("dinput8.dll", "Fixture.asi"):
+            target = sources / name
+            shutil.copyfile(asi_fixture, target)
+            link = game / name
+            link.symlink_to(target)
+            asi_links[link] = (target, digest(target))
+        original_options = 'WINEDLLOVERRIDES="dinput8=n,b" %command%'
+        env.update(RHI_TEST_EXISTING_ASI="1",
+                   WINEDLLOVERRIDES="winemenubuilder.exe,mscoree,mshtml=d;dinput8=n,b;vulkan-1=n")
+    asi_flags = ["--keep-asi-from", str(sources)] if asi_fixture else []
+    review = profile("preview", "--steam-options", original_options, *asi_flags)
     if review["blockers"] or (game / "vulkan-1.dll").exists():
-        raise RuntimeError("Clean preview was not read-only: " + repr(review["blockers"]))
-    installed = profile("install", "--steam-options", "", "--review-token", review["reviewToken"], *assets,
-                        "--confirm-offline")
+        raise RuntimeError("Preview was not clean and read-only: " + repr(review["blockers"]))
+    if asi_fixture and ('dinput8=n,b;vulkan-1=n' not in review["steamOptions"]["proposal"]
+                        or len(review["preservedAsiMods"]) != 2):
+        raise RuntimeError("The reviewed launch options or ASI set do not preserve the loader")
+    installed = profile("install", "--steam-options", original_options, "--review-token", review["reviewToken"], *assets,
+                        *asi_flags, "--confirm-offline")
     if installed["inventory"]["phase"] != "installed" or not installed["inventory"]["wineVulkanRegistryValue"]:
         raise RuntimeError("RDR2 installation and its activation were not committed together")
     profile("config-init", "--confirm-offline")
@@ -220,19 +238,27 @@ def check_managed(base, steam, prefix, game, assets, wine, server, env):
             raise RuntimeError("No swapchain: " + output)
         if activation == "0" and log.exists():
             raise RuntimeError("The managed Vulkan layer loaded without explicit activation")
+        if asi_fixture and "asi-fixture=loaded" not in output:
+            raise RuntimeError("The fixture ASI modules did not load alongside the profile")
     content = log.read_text(encoding="utf-8", errors="replace")
     if 'Registered add-on "RenoDX"' not in content or "Recreated runtime environment" not in content:
         raise RuntimeError("The managed Vulkan layer did not load ReShade and RenoDX")
     subprocess.run([server, "-k"], env=env, timeout=10, check=False)
     run([server, "-w"], env=env, timeout=20)
 
-    foreign.write_bytes(b"fixture ASI marker added after install")
+    if not asi_fixture:
+        foreign.write_bytes(b"fixture ASI marker added after install")
     kept = {path: digest(path) for path in (game / "RDR2.exe", game / "ReShade.ini", log, foreign)}
     restored = profile("remove", "--confirm-offline")
     if restored["inventory"]["phase"] != "removed" or any((game / name).exists() for name in MANAGED_FILES):
         raise RuntimeError("Managed files were not completely removed")
     if any(digest(path) != expected for path, expected in kept.items()):
         raise RuntimeError("Foreign or user-owned files changed during removal")
+    if any(not link.is_symlink() or link.readlink() != target or digest(target) != expected
+           for link, (target, expected) in asi_links.items()):
+        raise RuntimeError("An existing ASI link or target changed")
+    if asi_fixture:
+        print("ASI fixture: both game-local linked modules loaded; links and target bytes preserved on removal.")
     value = installed["inventory"]["wineVulkanRegistryValue"]
     query = subprocess.run([*wine, "reg", "query", KEY, "/v", value], env=env, timeout=25, capture_output=True)
     if query.returncode != 1:
@@ -251,7 +277,10 @@ def main():
     runner.add_argument("--wine-bin", type=existing_path)
     runner.add_argument("--proton-dir", type=existing_path, help="copy this Proton distribution into the fixture")
     parser.add_argument("--managed", action="store_true", help="exercise the RDR2 Steam profile CLI with a fake Steam client")
+    parser.add_argument("--asi-fixture-dll", type=existing_path, help="harmless DLL built from tools/fixtures/asi-probe.c")
     args = parser.parse_args()
+    if args.asi_fixture_dll and not args.managed:
+        parser.error("--asi-fixture-dll requires --managed")
     if args.managed and not args.proton_dir:
         parser.error("--managed requires --proton-dir")
     with tempfile.TemporaryDirectory(prefix="rhi-vulkan-probe-") as temporary:

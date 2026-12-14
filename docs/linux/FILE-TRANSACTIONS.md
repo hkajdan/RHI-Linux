@@ -1,0 +1,24 @@
+# S03 — Transactions sur fixtures
+
+`FileTransactionStore` est une API interne au parcours de développement Linux. **Il n'y a pas de commande CLI d'écriture.** Le `plan` S02 est une prévisualisation : il ne constitue pas un plan de transaction et n'autorise aucune écriture. L'entrée S03 est un `FileTransactionPlan` explicite avec racine d'installation existante, préfixe existant facultatif et liste de fichiers préparés. Le préfixe sert uniquement d'identité de verrouillage ; S03 n'y écrit pas.
+
+## Propriété et sauvegardes
+
+- Un fichier absent peut être créé. Un fichier existant est étranger par défaut, même si ses octets sont déjà ceux du mod. Seule une empreinte SHA-256 d'origine explicitement approuvée autorise son remplacement. Deux noms qui ne diffèrent que par la casse sont refusés.
+- Les chemins cibles sont des noms simples à la racine d'installation. Le moteur ouvre les répertoires sans suivre les liens, utilise des descripteurs pour les écritures et refuse notamment liens symboliques, fichiers spéciaux et fichiers à liens physiques multiples.
+- Un inventaire par installation conserve l'état, les empreintes des fichiers, leurs octets d'origine et le mode Unix. La désinstallation se fonde sur cet inventaire, pas sur le type du mod. Les modifications externes détectées provoquent un refus, et le journal et les sauvegardes restent disponibles. Une réapplication identique vérifie l'inventaire et ne réécrit rien.
+- L'état privé est sous `$XDG_STATE_HOME/rhi/transactions-v1` (par défaut `~/.local/state/rhi/transactions-v1`). Les tests injectent un emplacement temporaire. Des verrous `flock`, par périphérique et inode et acquis dans un ordre stable, sérialisent les processus RHI qui partagent ce répertoire d'état et une installation ou un préfixe. Les fichiers de verrou ne sont pas supprimés au relâchement.
+
+## Journal et reprise
+
+`Applying → Installed → Restoring → Removed`. Le moteur écrit et synchronise le journal avant de toucher un fichier, puis confirme l'étape après la publication. La copie se fait dans un inode temporaire sans nom (`O_TMPFILE`) ; un arrêt pendant la copie ne publie pas d'octets partiels. Le fichier complet est lié sans écrasement ou renommé atomiquement à la place du fichier autorisé. Le journal est lui-même remplacé atomiquement. Si un journal complet a été lié mais pas renommé, la reprise vérifie qu'il est le successeur de l'état publié avant de le promouvoir.
+
+`Resume(scope)` n'a pas besoin du plan ni des fichiers d'origine : tout est conservé dans le journal. Seule l'étape marquée en cours accepte l'état avant **ou** après publication. Les autres étapes doivent correspondre exactement à l'état attendu. `Remove(scope)` restaure en ordre inverse. Après une application interrompue, reprendre d'abord l'application avant de demander la restauration ; aucune commande de forçage n'est fournie. Un journal incohérent n'est ni remplacé ni effacé.
+
+## Limites testées et non testées
+
+- Linux x64, procfs et système de fichiers acceptant `O_TMPFILE`, les liens et la synchronisation des répertoires. Validé sur Btrfs et tmpfs avec des fixtures ; les coupures d'alimentation et les autres systèmes de fichiers ne sont pas testés.
+- Au plus 32 fichiers, 4 Mio par image et 16 Mio au total pour le contenu à installer et les sauvegardes. Le journal garde les deux images de chaque fichier, y compris après restauration réussie. Pas de sous-répertoire à créer, ni de prise en charge des ACL, des attributs étendus ou de la restauration des dates.
+- L'opération doit avoir lieu jeu, Steam et autres installateurs arrêtés. Les empreintes sont revérifiées avant publication et en fin d'opération ; les verrous ne protègent pas contre un autre programme qui écrit en même temps ou renomme une racine hors du protocole.
+
+Tests : `dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj` dans `devenv shell`. L'exécutable de test se relance dans un second processus sur un répertoire temporaire marqué. Les tests l'arrêtent de force pendant la copie, entre la liaison et le renommage, et entre deux étapes. Aucun jeu ni préfixe utilisateur n'est utilisé.

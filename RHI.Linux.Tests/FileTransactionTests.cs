@@ -53,6 +53,37 @@ public sealed class FileTransactionTests : IDisposable
     }
 
     [Fact]
+    public void UpgradeKeepsOriginalBackupAndRefusesExternallyChangedTargets()
+    {
+        var path = Target("original.dll");
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead;
+        File.SetUnixFileMode(path, mode);
+        var plan = Plan(fixture);
+        var installed = Store.Apply(plan);
+        byte[] replacement = [4, 5, 6, 7];
+        PreparedTransactionFile[] files =
+        [
+            new("original.dll", replacement.Length, Hash(replacement), () => new MemoryStream(replacement)),
+            new("proxy.dll", 3, Hash([1, 2, 3]), () => new MemoryStream([1, 2, 3]))
+        ];
+        TransactionProfile pin = new(123, "fixture", Hash([1]));
+        File.WriteAllBytes(path, replacement);
+        Assert.Throws<TransactionRefusedException>(() => Store.UpdatePrepared(plan.Scope, installed.Inventory.Id, files, pin));
+        Assert.Equal(installed.Inventory.Id, Store.PublishedInventory(plan.Scope)!.Id);
+        File.WriteAllBytes(path, Payload);
+
+        var upgraded = Store.UpdatePrepared(plan.Scope, installed.Inventory.Id, files, pin);
+        Assert.True(upgraded.Changed);
+        Assert.Equal(replacement, File.ReadAllBytes(path));
+        Assert.Equal(mode, File.GetUnixFileMode(path));
+        Assert.False(Store.UpdatePrepared(plan.Scope, upgraded.Inventory.Id, files, pin).Changed);
+        Assert.Equal(TransactionPhase.Removed, Store.Remove(plan.Scope).Inventory.Phase);
+        Assert.Equal(Original, File.ReadAllBytes(path));
+        Assert.Equal(mode, File.GetUnixFileMode(path));
+        Assert.False(File.Exists(Target("proxy.dll")));
+    }
+
+    [Fact]
     public async Task ResumesLargePayloadFromBinaryStoreAfterInterruption()
     {
         await KillAt("apply-large", "CopyUnderway");

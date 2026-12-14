@@ -50,8 +50,10 @@ try
 
     if (ProfileCommand.Parse(args) is { } profile)
     {
-        Console.WriteLine(JsonSerializer.Serialize(await profile.ExecuteAsync(), json));
-        return 0;
+        var result = await profile.ExecuteAsync();
+        Console.WriteLine(JsonSerializer.Serialize(result, json));
+        return result is IReadOnlyList<RHI.Linux.Profiles.ProfileUpdateOutcome> outcomes
+            && outcomes.Any(outcome => outcome.Error is not null) ? 1 : 0;
     }
 }
 catch (RHI.Linux.Transactions.TransactionRefusedException ex)

@@ -15,10 +15,14 @@ public sealed record TransactionScope(string InstallationDirectory, string? Pref
 public sealed record TransactionFile(string Name, byte[] Payload, string? ExpectedSha256 = null);
 public sealed record FileTransactionPlan(TransactionScope Scope, IReadOnlyList<TransactionFile> Files);
 internal sealed record PreparedTransactionFile(string Name, int Length, string Sha256, Func<Stream> Open, string? ExpectedSha256 = null);
-public enum TransactionPhase { Applying, Installed, Restoring, Removed }
+public enum TransactionPhase { Applying, Installed, Restoring, Removed, Updating }
+public sealed record TransactionProfile(uint AppId, string ReShadeVersion, string InstallerSha256);
 public sealed record TransactionOwnership(string Name, string? OriginalSha256, string InstalledSha256);
 public sealed record TransactionInventory(string Id, TransactionPhase Phase, int CompletedSteps, bool StepPending,
-    IReadOnlyList<TransactionOwnership> Files);
+    IReadOnlyList<TransactionOwnership> Files)
+{
+    public TransactionProfile? Profile { get; init; }
+}
 public sealed record TransactionResult(bool Changed, TransactionInventory Inventory);
 public class TransactionRefusedException(string message) : IOException(message);
 public sealed class TransactionBusyException(string message) : TransactionRefusedException(message);
@@ -55,9 +59,11 @@ public sealed class FileTransactionStore
         public static StoredImage From(FileFingerprint file) => new(file.Sha256, file.Mode, file.Length);
     }
 
-    private sealed record Entry(string Name, StoredImage? Before, StoredImage After);
+    private sealed record Entry(string Name, StoredImage? Before, StoredImage After,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredImage? UpdateFrom = null);
     private sealed record Journal(int Format, string Id, string Installation, string? Prefix, TransactionPhase Phase,
-        int Progress, bool Pending, Entry[] Files);
+        int Progress, bool Pending, Entry[] Files,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransactionProfile? Profile = null);
 
     public FileTransactionStore(string? stateDirectory = null) : this(stateDirectory, null) { }
 
@@ -81,7 +87,8 @@ public sealed class FileTransactionStore
         return ApplyPrepared(plan.Scope, files);
     }
 
-    internal TransactionResult ApplyPrepared(TransactionScope scope, IReadOnlyList<PreparedTransactionFile> files)
+    internal TransactionResult ApplyPrepared(TransactionScope scope, IReadOnlyList<PreparedTransactionFile> files,
+        TransactionProfile? profile = null)
     {
         var requested = NormalizePlan(files);
         return Locked(scope, (game, state, key, prefix) =>
@@ -89,7 +96,8 @@ public sealed class FileTransactionStore
             var current = Load(state, key, prefix);
             if (current is { Phase: not TransactionPhase.Removed })
             {
-                if (current.Phase == TransactionPhase.Restoring || !SamePlan(current.Files, requested))
+                if (current.Phase is TransactionPhase.Restoring or TransactionPhase.Updating || current.Profile != profile
+                    || !SamePlan(current.Files, requested))
                     throw new TransactionRefusedException("Another plan already owns this installation; resume or remove it first.");
                 return Advance(game, state, key, current);
             }
@@ -118,9 +126,42 @@ public sealed class FileTransactionStore
                 PersistBlob(state, entry.After, requested[i].Open);
             }
             var journal = new Journal(Version, Guid.NewGuid().ToString("N"), key, prefix,
-                TransactionPhase.Applying, 0, false, entries.ToArray());
+                TransactionPhase.Applying, 0, false, entries.ToArray(), profile);
             Save(state, key, journal);
             return Advance(game, state, key, journal);
+        });
+    }
+
+    internal TransactionResult UpdatePrepared(TransactionScope scope, string expectedId,
+        IReadOnlyList<PreparedTransactionFile> files, TransactionProfile profile)
+    {
+        var requested = NormalizePlan(files);
+        return Locked(scope, (game, state, key, prefix) =>
+        {
+            var current = RequiredJournal(state, key, prefix);
+            if (current.Id != expectedId || current.Phase != TransactionPhase.Installed || current.Format != Version
+                || current.Profile is { } owner && owner.AppId != profile.AppId
+                || !current.Files.Select(file => file.Name).SequenceEqual(requested.Select(file => file.Name))
+                || requested.Any(file => file.ExpectedSha256 is not null))
+                throw new TransactionRefusedException("An update requires the same installed transaction and exact target names.");
+            CheckAll(game, current);
+            RequireBlobs(state, current, restoring: true);
+            if (current.Profile == profile && current.Files.Zip(requested).All(pair =>
+                pair.First.After.Sha256 == pair.Second.Sha256 && pair.First.After.Fingerprint.Length == pair.Second.Length))
+                return new(false, ToInventory(current));
+            var entries = current.Files.Zip(requested, (old, file) => old with
+            {
+                UpdateFrom = old.After,
+                After = new(file.Sha256, old.After.Mode, file.Length)
+            }).ToArray();
+            if (ImageBudget(entries) > 2L * MaxImageBytes || ImageBudget(entries, includeUpdateFrom: false) > MaxImageBytes)
+                throw new TransactionRefusedException("The update exceeds the transaction backup and payload budget.");
+            for (int i = 0; i < entries.Length; i++)
+                PersistBlob(state, entries[i].After, requested[i].Open);
+            var next = current with { Id = Guid.NewGuid().ToString("N"), Profile = profile,
+                Phase = TransactionPhase.Updating, Progress = 0, Pending = false, Files = entries };
+            Save(state, key, next);
+            return Advance(game, state, key, next);
         });
     }
 
@@ -137,8 +178,8 @@ public sealed class FileTransactionStore
         var journal = RequiredJournal(state, key, prefix);
         if (expectedId is not null && expectedId != journal.Id)
             throw new TransactionRefusedException("The selected transaction changed before removal.");
-        if (journal.Phase == TransactionPhase.Applying)
-            throw new TransactionRefusedException("Application is interrupted; resume it before removal.");
+        if (journal.Phase is TransactionPhase.Applying or TransactionPhase.Updating)
+            throw new TransactionRefusedException("Application or update is interrupted; resume it before removal.");
         if (journal.Phase != TransactionPhase.Installed)
             return Advance(game, state, key, journal);
 
@@ -149,14 +190,18 @@ public sealed class FileTransactionStore
         return Advance(game, state, key, journal);
     });
 
-    public TransactionInventory VerifyInstalled(TransactionScope scope) => Locked(scope, (game, state, key, prefix) =>
-    {
-        var journal = RequiredJournal(state, key, prefix);
-        if (journal.Phase != TransactionPhase.Installed)
-            throw new TransactionRefusedException("This installation has no completed transaction.");
-        CheckAll(game, journal);
-        return ToInventory(journal);
-    });
+    public TransactionInventory VerifyInstalled(TransactionScope scope) =>
+        WithVerifiedInstallation(scope, (_, inventory) => inventory);
+
+    internal T WithVerifiedInstallation<T>(TransactionScope scope, Func<LinuxTransactionDirectory, TransactionInventory, T> action) =>
+        Locked(scope, (game, state, key, prefix) =>
+        {
+            var journal = RequiredJournal(state, key, prefix);
+            if (journal.Phase != TransactionPhase.Installed)
+                throw new TransactionRefusedException("This installation has no completed transaction.");
+            CheckAll(game, journal);
+            return action(game, ToInventory(journal));
+        });
 
     public TransactionInventory? Inventory(TransactionScope scope) => Locked(scope, (_, state, key, prefix) =>
         Load(state, key, prefix) is { } journal ? ToInventory(journal) : null);
@@ -189,7 +234,7 @@ public sealed class FileTransactionStore
         {
             int position = restoring ? journal.Files.Length - 1 - journal.Progress : journal.Progress;
             var file = journal.Files[position];
-            var from = restoring ? file.After : file.Before;
+            var from = restoring ? file.After : file.UpdateFrom ?? file.Before;
             var to = restoring ? file.Before : file.After;
             string stage = $"{StagePrefix}{journal.Id}-{position}-{(restoring ? "restore" : "apply")}";
             var observed = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
@@ -223,7 +268,9 @@ public sealed class FileTransactionStore
             Save(state, key, journal);
         }
         CheckAll(game, journal);
-        journal = journal with { Phase = restoring ? TransactionPhase.Removed : TransactionPhase.Installed };
+        journal = journal with { Phase = restoring ? TransactionPhase.Removed : TransactionPhase.Installed,
+            Files = journal.Phase == TransactionPhase.Updating
+                ? journal.Files.Select(file => file with { UpdateFrom = null }).ToArray() : journal.Files };
         Save(state, key, journal);
         return new(true, ToInventory(journal));
     }
@@ -235,7 +282,7 @@ public sealed class FileTransactionStore
         {
             var file = journal.Files[position];
             int step = restoring ? journal.Files.Length - 1 - position : position;
-            var from = restoring ? file.After : file.Before;
+            var from = restoring ? file.After : file.UpdateFrom ?? file.Before;
             var to = restoring ? file.Before : file.After;
             var observed = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
             if (observed != (step < journal.Progress ? to : from)?.Fingerprint
@@ -323,16 +370,25 @@ public sealed class FileTransactionStore
     {
         if (old.Phase == TransactionPhase.Removed)
             return next.Phase == TransactionPhase.Applying && next.Progress == 0 && !next.Pending && old.Id != next.Id;
-        if (old.Id != next.Id || old.Format != next.Format || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
-            e.First.Name != e.Second.Name || e.First.Before?.Fingerprint != e.Second.Before?.Fingerprint
-            || e.First.After.Fingerprint != e.Second.After.Fingerprint))
+        if (old.Format != next.Format || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
+            e.First.Name != e.Second.Name || e.First.Before?.Fingerprint != e.Second.Before?.Fingerprint))
+            return false;
+        if (old.Phase == TransactionPhase.Installed && next.Phase == TransactionPhase.Updating)
+            return old.Id != next.Id && next.Progress == 0 && !next.Pending && next.Profile is not null
+                && (old.Profile is null || old.Profile.AppId == next.Profile.AppId)
+                && old.Files.Zip(next.Files).All(e => e.First.After.Fingerprint == e.Second.UpdateFrom?.Fingerprint
+                    && e.First.After.Mode == e.Second.After.Mode);
+        bool completingUpdate = old.Phase == TransactionPhase.Updating && next.Phase == TransactionPhase.Installed;
+        if (old.Id != next.Id || old.Profile != next.Profile || old.Files.Zip(next.Files).Any(e =>
+            e.First.After.Fingerprint != e.Second.After.Fingerprint
+            || !completingUpdate && e.First.UpdateFrom?.Fingerprint != e.Second.UpdateFrom?.Fingerprint))
             return false;
         return (old.Phase, next.Phase) switch
         {
             (TransactionPhase.Installed, TransactionPhase.Restoring) => next.Progress == 0 && !next.Pending,
-            (TransactionPhase.Applying, TransactionPhase.Installed) or
+            (TransactionPhase.Applying or TransactionPhase.Updating, TransactionPhase.Installed) or
             (TransactionPhase.Restoring, TransactionPhase.Removed) => old.Progress == old.Files.Length,
-            _ when old.Phase == next.Phase && old.Phase is TransactionPhase.Applying or TransactionPhase.Restoring =>
+            _ when old.Phase == next.Phase && old.Phase is TransactionPhase.Applying or TransactionPhase.Restoring or TransactionPhase.Updating =>
                 old.Pending != next.Pending && next.Progress == old.Progress + (old.Pending ? 1 : 0),
             _ => false
         };
@@ -347,22 +403,29 @@ public sealed class FileTransactionStore
             || journal.Installation != key || journal.Prefix != prefix || !Enum.IsDefined(journal.Phase)
             || journal.Files is not { Length: > 0 and <= MaxFiles } || journal.Progress < 0 || journal.Progress > journal.Files.Length
             || journal.Pending && journal.Progress == journal.Files.Length
-            || journal.Phase is TransactionPhase.Installed or TransactionPhase.Removed && journal.Progress != journal.Files.Length)
+            || journal.Phase is TransactionPhase.Installed or TransactionPhase.Removed && journal.Progress != journal.Files.Length
+            || journal.Phase == TransactionPhase.Updating && (journal.Format != Version || journal.Profile is null)
+            || journal.Profile is { } profile && (journal.Format != Version || profile.AppId == 0
+                || profile.ReShadeVersion is not { Length: > 0 and <= 80 } || !IsSha(profile.InstallerSha256)))
             throw new TransactionRefusedException("The journal is invalid or describes a different scope.");
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long length = 0;
         foreach (var file in journal.Files)
         {
             if (file is null || !ValidName(file.Name) || !names.Add(file.Name) || !ValidImage(file.After, journal.Format)
-                || file.Before is not null && !ValidImage(file.Before, journal.Format))
+                || file.Before is not null && !ValidImage(file.Before, journal.Format)
+                || (journal.Phase == TransactionPhase.Updating ? !ValidImage(file.UpdateFrom, journal.Format) : file.UpdateFrom is not null))
                 throw new TransactionRefusedException("A journal entry or backup is invalid; backups have been retained.");
-            length += file.After.Fingerprint.Length + (file.Before?.Fingerprint.Length ?? 0);
         }
-        if (length > (journal.Format == LegacyVersion ? LegacyMaxImageBytes : MaxImageBytes))
+        if (ImageBudget(journal.Files, includeUpdateFrom: false) > (journal.Format == LegacyVersion ? LegacyMaxImageBytes : MaxImageBytes)
+            || ImageBudget(journal.Files) > 2L * MaxImageBytes)
             throw new TransactionRefusedException("The journal exceeds the transaction backup and payload budget.");
         return journal;
     }
+
+    private static long ImageBudget(Entry[] files, bool includeUpdateFrom = true) => files.Sum(file =>
+        (long)file.After.Fingerprint.Length + (file.Before?.Fingerprint.Length ?? 0)
+        + (includeUpdateFrom ? file.UpdateFrom?.Fingerprint.Length ?? 0 : 0));
 
     private static bool ValidImage(StoredImage? image, int format)
     {
@@ -444,7 +507,8 @@ public sealed class FileTransactionStore
             && pair.First.After.Sha256 == pair.Second.Sha256);
 
     private static TransactionInventory ToInventory(Journal journal) => new(journal.Id, journal.Phase, journal.Progress,
-        journal.Pending, journal.Files.Select(file => new TransactionOwnership(file.Name, file.Before?.Sha256, file.After.Sha256)).ToArray());
+        journal.Pending, journal.Files.Select(file => new TransactionOwnership(file.Name, file.Before?.Sha256, file.After.Sha256)).ToArray())
+        { Profile = journal.Profile };
 
     private static string FullPath(string path) => Path.IsPathFullyQualified(path)
         ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))

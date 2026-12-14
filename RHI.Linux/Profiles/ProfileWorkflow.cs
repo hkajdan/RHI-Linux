@@ -15,6 +15,8 @@ public sealed record ProfilePreview(uint AppId, string Game, string Executable, 
 }
 public sealed record ProfileTarget(GraphicsApiType Api, string Architecture);
 public sealed record ProfileAssetCheck(uint AppId, string ReShadeVersion, string InstallerSha256, IReadOnlyList<ProfileFile> Files);
+public sealed record ProfileUpdateOutcome(uint AppId, TransactionResult? Result, string? Error);
+public sealed record ProfileNoMods(TransactionResult Restoration, string Remainder);
 public enum SteamDispatchStatus { HandlerExited, HandlerStillRunning }
 public sealed record ProfileLaunch(Uri SteamUri, SteamDispatchStatus DispatchStatus);
 
@@ -30,9 +32,6 @@ public sealed class ProfileWorkflow
         "EasyAntiCheat", "EasyAntiCheat_EOS", "EasyAntiCheat.exe", "EasyAntiCheat_EOS.exe",
         "EasyAntiCheat_Setup.exe", "EasyAntiCheat_EOS_Setup.exe", "BattlEye", "BEService.exe", "start_protected_game.exe"
     };
-    private static readonly HashSet<string> ReShadeConfigs = new(StringComparer.OrdinalIgnoreCase)
-        { "ReShade.ini", "dxgi.ini", "d3d11.ini", "d3d12.ini" };
-
     private readonly FileTransactionStore store;
     private readonly Func<uint, RenoDxProfile> select;
     private readonly Func<RenoDxProfile, CancellationToken, Task<VerifiedProfileArtifacts>> fetch;
@@ -67,7 +66,7 @@ public sealed class ProfileWorkflow
     {
         var profile = select(appId);
         using var payloads = await LoadArtifacts(profile, cancellation);
-        return new(appId, ProfileCatalog.ReShadeVersion, profile.Installer.Sha256, Files(profile, null));
+        return new(appId, profile.ReShadeVersion, profile.Installer.Sha256, Files(profile, null));
     }
 
     public ProfilePreview Preview(string steamRoot, uint appId, string? currentOptions) =>
@@ -99,29 +98,146 @@ public sealed class ProfileWorkflow
             || review.Preview.SteamOptions != target.Preview.SteamOptions
             || !review.Preview.Files.SequenceEqual(target.Preview.Files)))
             throw new TransactionRefusedException("The selected installation, prefix or files changed. Review the plan again.");
-        CheckInstall(target);
         if (target.Preview.OccupiedTargets.Count > 0)
-            return new(false, EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope)));
+        {
+            CheckSafetyCollisions(target);
+            var installed = EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
+            if (!SameTargets(target, installed))
+                throw new TransactionRefusedException("The selected profile has different target names. Remove the old profile first.");
+            return new(false, installed);
+        }
+        CheckInstall(target);
         using var payloads = await LoadArtifacts(target.Profile, cancellation);
         cancellation.ThrowIfCancellationRequested();
 
         var current = Resolve(steamRoot, appId, currentOptions);
-        if (current.Scope != target.Scope)
-            throw new TransactionRefusedException("The chosen installation or prefix changed during download.");
+        CheckSameProfile(target, current);
         CheckInstall(current);
-        return store.ApplyPrepared(current.Scope,
-        [
-            new(current.Profile.Proxy, current.Profile.ReShade.Size, current.Profile.ReShade.Sha256, payloads.OpenReShade),
-            new(current.Profile.RenoDx.FileName, current.Profile.RenoDx.Size, current.Profile.RenoDx.Sha256, payloads.OpenRenoDx)
-        ]);
+        return store.ApplyPrepared(current.Scope, Prepare(current.Profile, payloads), Pin(current.Profile));
     }
 
-    public TransactionResult Resume(string steamRoot, uint appId, bool confirmedOffline)
+    public async Task<TransactionResult> UpdateAsync(string steamRoot, uint appId, bool confirmedOffline,
+        CancellationToken cancellation = default, string? reviewedTransactionId = null)
+    {
+        ConfirmOffline(confirmedOffline);
+        var target = Resolve(steamRoot, appId, null);
+        CheckSafetyCollisions(target);
+        var inventory = EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
+        RequireReviewedInventory(inventory, reviewedTransactionId);
+        if (!SameTargets(target, inventory))
+            throw new TransactionRefusedException("This update changes target names. Remove the old profile before installing the new one.");
+        if ((inventory.Profile is null || inventory.Profile == Pin(target.Profile))
+            && inventory.Files.Any(file => file.Name == target.Profile.Proxy && file.InstalledSha256 == target.Profile.ReShade.Sha256)
+            && inventory.Files.Any(file => file.Name == target.Profile.RenoDx.FileName && file.InstalledSha256 == target.Profile.RenoDx.Sha256))
+            return new(false, inventory);
+
+        using var payloads = await LoadArtifacts(target.Profile, cancellation);
+        cancellation.ThrowIfCancellationRequested();
+        var current = Resolve(steamRoot, appId, null);
+        CheckSameProfile(target, current);
+        CheckSafetyCollisions(current);
+        return store.UpdatePrepared(current.Scope, inventory.Id, Prepare(current.Profile, payloads), Pin(current.Profile));
+    }
+
+    public async Task<IReadOnlyList<ProfileUpdateOutcome>> UpdateAllAsync(string steamRoot, bool confirmedOffline,
+        CancellationToken cancellation = default, Func<uint, Task>? verifyGameAccess = null)
+    {
+        ConfirmOffline(confirmedOffline);
+        var scan = SteamScanner.Scan(steamRoot);
+        if (scan.Diagnostics.Any(item => item.Code.StartsWith("library-", StringComparison.Ordinal)))
+            throw new TransactionRefusedException("Update All requires fully discovered Steam libraries.");
+        var results = new List<ProfileUpdateOutcome>();
+        foreach (var appId in scan.Games.Select(game => game.AppId).Distinct().Order())
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!HasPinnedProfile(appId))
+                continue;
+            try
+            {
+                if (GetManagedInventory(steamRoot, appId) is not { Phase: not TransactionPhase.Removed } inventory)
+                    continue;
+                if (verifyGameAccess is not null)
+                    await verifyGameAccess(appId);
+                results.Add(new(appId, await UpdateAsync(steamRoot, appId, true, cancellation, inventory.Id), null));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException
+                or UnauthorizedAccessException or BadImageFormatException or TimeoutException or System.ComponentModel.Win32Exception
+                || ex is OperationCanceledException && !cancellation.IsCancellationRequested)
+            {
+                results.Add(new(appId, null, ex.Message));
+            }
+        }
+        return results;
+    }
+
+    public ProfileConfigurationPreview PreviewConfiguration(string steamRoot, uint appId, ReShadeSettings settings)
+    {
+        var target = Resolve(steamRoot, appId, null);
+        CheckSafetyCollisions(target);
+        var inventory = store.PublishedInventory(target.Scope)
+            ?? throw new TransactionRefusedException("Install the approved profile before configuring ReShade.");
+        CheckConfigurationTarget(target, inventory);
+        using var game = LinuxTransactionDirectory.Open(target.Scope.InstallationDirectory);
+        if (game.Identity != target.Scope.ExpectedInstallationIdentity)
+            throw new TransactionRefusedException("The selected installation changed during review.");
+        return ProfileConfiguration.Preview(appId, target.Scope.InstallationDirectory, target.Scope, inventory, game, settings);
+    }
+
+    public ProfileConfigurationPreview InitializeConfiguration(string steamRoot, uint appId, ReShadeSettings settings,
+        string reviewToken, bool confirmedOffline)
+    {
+        ConfirmOffline(confirmedOffline);
+        var target = Resolve(steamRoot, appId, null);
+        CheckSafetyCollisions(target);
+        return store.WithVerifiedInstallation(target.Scope, (game, inventory) =>
+        {
+            CheckConfigurationTarget(target, inventory);
+            var plan = ProfileConfiguration.Preview(appId, target.Scope.InstallationDirectory, target.Scope, inventory, game, settings);
+            if (!StringComparer.Ordinal.Equals(plan.ReviewToken, reviewToken))
+                throw new TransactionRefusedException("The configuration, preset or installed profile changed. Review it again.");
+            ProfileConfiguration.Create(game, plan);
+            return plan;
+        });
+    }
+
+    private static void CheckConfigurationTarget(Resolved target, TransactionInventory inventory)
+    {
+        EnsureProfileOwnership(target, inventory);
+        if (inventory.Phase != TransactionPhase.Installed || !SameTargets(target, inventory))
+            throw new TransactionRefusedException("This profile does not have a current completed installation.");
+    }
+
+    public ProfileNoMods WithoutManagedMods(string steamRoot, uint appId, bool confirmedOffline,
+        string? reviewedTransactionId = null)
+    {
+        ConfirmOffline(confirmedOffline);
+        return new(Remove(steamRoot, appId, reviewedTransactionId),
+            "Only RHI-managed files were restored. Check Steam launch options and third-party mods manually before launching in Steam.");
+    }
+
+    private static void CheckSameProfile(Resolved target, Resolved current)
+    {
+        if (current.Scope != target.Scope || Pin(current.Profile) != Pin(target.Profile)
+            || !current.Preview.Files.SequenceEqual(target.Preview.Files))
+            throw new TransactionRefusedException("The selected installation, prefix or approved profile changed during download.");
+    }
+
+    private static TransactionProfile Pin(RenoDxProfile profile) =>
+        new(profile.AppId, profile.ReShadeVersion, profile.Installer.Sha256);
+
+    private static PreparedTransactionFile[] Prepare(RenoDxProfile profile, VerifiedProfileArtifacts payloads) =>
+    [
+        new(profile.Proxy, profile.ReShade.Size, profile.ReShade.Sha256, payloads.OpenReShade),
+        new(profile.RenoDx.FileName, profile.RenoDx.Size, profile.RenoDx.Sha256, payloads.OpenRenoDx)
+    ];
+
+    public TransactionResult Resume(string steamRoot, uint appId, bool confirmedOffline, string? reviewedTransactionId = null)
     {
         ConfirmOffline(confirmedOffline);
         var target = Resolve(steamRoot, appId, null, restoring: true);
         var inventory = RequireProfileOwnership(target);
-        if (inventory.Phase == TransactionPhase.Applying)
+        RequireReviewedInventory(inventory, reviewedTransactionId);
+        if (inventory.Phase is TransactionPhase.Applying or TransactionPhase.Updating)
         {
             var current = Resolve(steamRoot, appId, null);
             if (current.Scope != target.Scope)
@@ -143,9 +259,14 @@ public sealed class ProfileWorkflow
         // Removal does not depend on Steam launch options or a working download.
         var target = Resolve(steamRoot, appId, null, restoring: true);
         var inventory = RequireProfileOwnership(target);
+        RequireReviewedInventory(inventory, reviewedTransactionId);
+        return store.Remove(target.Scope, inventory.Id);
+    }
+
+    private static void RequireReviewedInventory(TransactionInventory inventory, string? reviewedTransactionId)
+    {
         if (reviewedTransactionId is not null && reviewedTransactionId != inventory.Id)
             throw new TransactionRefusedException("The managed transaction changed. Review the installed files again.");
-        return store.Remove(target.Scope, inventory.Id);
     }
 
     public async Task<ProfileLaunch> LaunchAsync(string steamRoot, uint appId, string? currentOptions, bool confirmedOffline,
@@ -157,7 +278,7 @@ public sealed class ProfileWorkflow
         if (target.Preview.SteamOptions.Status != SteamOptionStatus.AlreadyConfigured)
             throw new TransactionRefusedException("Set the reviewed launch options in Steam first and pass the resulting value.");
         var inventory = EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
-        if (reviewedTransactionId is not null && reviewedTransactionId != inventory.Id)
+        if (!SameTargets(target, inventory) || reviewedTransactionId is not null && reviewedTransactionId != inventory.Id)
             throw new TransactionRefusedException("The installed transaction changed. Review the current profile before launching.");
         var uri = new Uri(FormattableString.Invariant($"steam://rungameid/{appId}"));
         return new(uri, await launch(uri, cancellation));
@@ -194,7 +315,7 @@ public sealed class ProfileWorkflow
             || Path.GetExtension(name) is { } ext && IsAddon(ext))).Order(StringComparer.Ordinal).ToArray();
         if (!restoring && root.Names().Concat(names).Any(AntiCheatMarkers.Contains))
             throw new TransactionRefusedException("Anti-cheat files were found; this offline profile must not be used.");
-        var configs = names.Where(ReShadeConfigs.Contains).Order(StringComparer.Ordinal).ToArray();
+        bool hasConfig = names.Any(ProfileConfiguration.IsReShadeConfig);
         var options = SteamLaunchOptions.Propose(profile.Proxy, currentOptions, profile.RequiredGameArgument);
         var risks = new List<string>
         {
@@ -205,7 +326,7 @@ public sealed class ProfileWorkflow
         var blockers = new List<string>();
         if (collisions.Length > 0)
             blockers.Add("Other proxies/add-ons already exist; do not combine this profile with them.");
-        if (configs.Length > 0)
+        if (hasConfig)
             blockers.Add("Existing ReShade configuration needs manual review; it will not be overwritten.");
         if (options.Status is not (SteamOptionStatus.Proposed or SteamOptionStatus.AlreadyConfigured))
             blockers.Add("Supply the current Steam options or resolve conflicts manually before installing.");
@@ -225,7 +346,7 @@ public sealed class ProfileWorkflow
     private static void ConfirmOffline(bool confirmed)
     {
         if (!confirmed)
-            throw new TransactionRefusedException("Confirm single-player use without active anti-cheat before installing, resuming or launching.");
+            throw new TransactionRefusedException("Confirm single-player use without active anti-cheat before operating on a profile.");
     }
 
     private static void CheckSafetyCollisions(Resolved target)
@@ -246,13 +367,28 @@ public sealed class ProfileWorkflow
 
     private static TransactionInventory EnsureProfileOwnership(Resolved target, TransactionInventory inventory)
     {
-        if (inventory.Files.Count != 2 || !inventory.Files.Any(file => file.Name == target.Profile.Proxy
-                && file.OriginalSha256 is null && file.InstalledSha256 == target.Profile.ReShade.Sha256)
-            || !inventory.Files.Any(file => file.Name == target.Profile.RenoDx.FileName
-                && file.OriginalSha256 is null && file.InstalledSha256 == target.Profile.RenoDx.Sha256))
+        if (inventory.Profile is { } profile)
+        {
+            if (profile.AppId != target.Profile.AppId)
+                throw new TransactionRefusedException("The transaction belongs to a different Steam AppID.");
+            return inventory;
+        }
+        // Pre-S07 journals have no AppID: only an exact set of approved file pins qualifies.
+        if (!MatchesUnlabelled(target.Profile, inventory)
+            && (ProfileCatalog.FindS06(target.Profile.AppId) is not { } legacy || !MatchesUnlabelled(legacy, inventory)))
             throw new TransactionRefusedException("The current transaction does not belong to this pinned profile.");
         return inventory;
     }
+
+    private static bool MatchesUnlabelled(RenoDxProfile profile, TransactionInventory inventory) =>
+        inventory.Files.Count == 2 && inventory.Files.Any(file => file.Name == profile.Proxy
+            && file.OriginalSha256 is null && file.InstalledSha256 == profile.ReShade.Sha256)
+        && inventory.Files.Any(file => file.Name == profile.RenoDx.FileName
+            && file.OriginalSha256 is null && file.InstalledSha256 == profile.RenoDx.Sha256);
+
+    private static bool SameTargets(Resolved target, TransactionInventory inventory) =>
+        inventory.Files.Count == 2 && inventory.Files.Any(file => file.Name == target.Profile.Proxy)
+        && inventory.Files.Any(file => file.Name == target.Profile.RenoDx.FileName);
 
     private static ProfileFile[] Files(RenoDxProfile profile, string? directory) =>
     [

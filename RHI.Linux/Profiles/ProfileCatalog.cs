@@ -6,7 +6,8 @@ namespace RHI.Linux.Profiles;
 internal sealed record ArtifactPin(Uri Url, int Size, string Sha256);
 internal sealed record DllPin(string FileName, int Size, string Sha256, MachineType Machine);
 internal sealed record RenoDxProfile(uint AppId, string Name, string Executable, GraphicsApiType Api,
-    string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx, string? RequiredGameArgument = null);
+    string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx, string? RequiredGameArgument = null,
+    string ReShadeVersion = ProfileCatalog.ReShadeVersion);
 
 internal static class ProfileCatalog
 {
@@ -20,7 +21,10 @@ internal static class ProfileCatalog
     public static RenoDxProfile Get(uint appId) =>
         Find(appId) ?? throw new InvalidDataException("This AppID has no approved S04 profile.");
 
-    internal static RenoDxProfile? Find(uint appId) => appId switch
+    internal static RenoDxProfile? Find(uint appId) => FindS06(appId);
+
+    // Keep these original pins readable for pre-S07 journals without an AppID or version stamp.
+    internal static RenoDxProfile? FindS06(uint appId) => appId switch
     {
         220240 => new(220240, "Far Cry 3 (DX11, single-player only)", "bin/farcry3_d3d11.exe",
             GraphicsApiType.DirectX11, "dxgi.dll", Installer,

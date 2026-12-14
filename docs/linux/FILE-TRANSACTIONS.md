@@ -15,6 +15,12 @@
 
 `Resume(scope)` n'a pas besoin du plan ni des fichiers d'origine : tout est conservé dans le journal. Seule l'étape marquée en cours accepte l'état avant **ou** après publication. Les autres étapes doivent correspondre exactement à l'état attendu. `Remove(scope)` restaure en ordre inverse. Après une application interrompue, reprendre d'abord l'application avant de demander la restauration ; aucune commande de forçage n'est fournie. Un journal incohérent n'est ni remplacé ni effacé.
 
+## Mise à jour S07
+
+`Installed → Updating → Installed`. Sous les mêmes verrous, le moteur confirme l'identifiant du journal et les empreintes des fichiers actifs et des sauvegardes. Il publie la prochaine révision avec un nouvel identifiant, les images de départ observables et les nouveaux contenus déjà vérifiés. Les sauvegardes d'avant la première installation restent la cible de la restauration ; les fichiers inchangés ne sont pas réécrits. Après interruption, reprendre l'update avant de restaurer. Les anciens journaux sont lisibles ; un ancien binaire ne doit pas être utilisé pour reprendre ou retirer un profil écrit dans le nouveau format étendu.
+
+L'update de ce lot ne change pas l'ensemble des noms cibles. Les images actives de départ d'un update sont comptées en plus dans l'état transitoire, avec une borne totale de 768 Mio ; l'état installé reste borné à 384 Mio. Les fichiers d'un autre jeu ne sont pas affectés par le retrait, même quand les blobs privés sont dédupliqués.
+
 ## Limites testées et non testées
 
 - Linux x64, procfs et système de fichiers acceptant `O_TMPFILE`, les liens et la synchronisation des répertoires. Validé sur Btrfs et tmpfs avec des fixtures ; les coupures d'alimentation et les autres systèmes de fichiers ne sont pas testés.

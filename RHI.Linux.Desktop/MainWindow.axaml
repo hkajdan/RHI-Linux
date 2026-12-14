@@ -25,7 +25,7 @@
           <Image Source="avares://RHI.Linux.Desktop/Assets/icon.ico" Width="29" Height="29" />
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="RHI" FontSize="15" FontWeight="Bold" />
-            <TextBlock Text="Simplified PC Gaming" Classes="subtle" FontSize="11" />
+            <TextBlock x:Name="HeaderTagline" Text="Simplified PC Gaming" Classes="subtle" FontSize="11" />
           </StackPanel>
         </StackPanel>
         <WrapPanel Grid.Column="1" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
@@ -40,7 +40,7 @@
           <Button x:Name="RefreshButton" Classes="chrome" AutomationProperties.Name="Refresh" ToolTip.Tip="Refresh">
             <PathIcon Width="15" Height="15" Data="M19,10a7,7 0 1 1-2,-4.9L20,8V3h-2v2a9,9 0 1 0 3,5h-2z"/>
           </Button>
-          <Button Classes="chrome wideOnly" Content="Update All" IsEnabled="False" />
+          <Button x:Name="UpdateAllButton" Classes="chrome" Content="Update All" IsEnabled="False" />
           <Border Classes="badge" Padding="2" CornerRadius="7">
             <StackPanel Orientation="Horizontal" Spacing="1">
               <RadioButton x:Name="ClassicLayout" Classes="segment" GroupName="Layouts" Content="Classic+" />
@@ -266,18 +266,44 @@
                       <Button Grid.Column="1" x:Name="InlineProfileClose" Classes="chrome" Content="Close" />
                     </Grid>
                 <StackPanel x:Name="ProfilePanel" Spacing="10">
-                  <TextBlock x:Name="ManagedState" Classes="subtle" />
+                  <TextBlock x:Name="ManagedState" Classes="subtle" TextWrapping="Wrap" />
                   <TextBlock Classes="subtle" Text="Copy the current launch options from Steam. Leave this blank if Steam shows none. RHI never edits launch options." />
                   <TextBox x:Name="CurrentOptions" AutomationProperties.Name="Current Steam launch options" MaxLength="4096" />
                   <WrapPanel x:Name="ProfileActions" ItemSpacing="8" LineSpacing="6">
                     <Button x:Name="PlanButton" Classes="chrome" Content="Review installation" />
-                    <Button x:Name="RestoreButton" Classes="chrome" Content="Review restoration" IsVisible="False" />
+                    <Button x:Name="ConfigureButton" Classes="chrome" Content="Configure ReShade" IsVisible="False" />
+                    <Button x:Name="UpdateProfileButton" Classes="chrome" Content="Check for update" IsVisible="False" />
+                    <Button x:Name="ResumeProfileButton" Classes="chrome" Content="Resume profile" IsVisible="False" />
+                    <Button x:Name="RestoreButton" Classes="chrome" Content="Remove managed mods" IsVisible="False" />
                   </WrapPanel>
                 </StackPanel>
                 <StackPanel x:Name="ReviewPanel" IsVisible="False" Spacing="10">
                   <Separator Background="{StaticResource RhiLine}" />
                   <TextBlock x:Name="ReviewHeading" FontWeight="SemiBold" FontSize="16" />
                   <SelectableTextBlock x:Name="ReviewText" TextWrapping="Wrap" />
+                  <StackPanel x:Name="ConfigInputs" Spacing="8" IsVisible="False">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="Local preset (optional)" />
+                      <TextBox x:Name="ConfigPreset" Watermark="File name beside the game executable" MaxLength="120"
+                               AutomationProperties.Name="Local preset file name" />
+                    </StackPanel>
+                    <WrapPanel ItemSpacing="12" LineSpacing="8">
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="FPS counter" />
+                        <ComboBox x:Name="ConfigFps" SelectedIndex="0" AutomationProperties.Name="FPS counter">
+                          <ComboBoxItem Content="Default" /><ComboBoxItem Content="On" /><ComboBoxItem Content="Off" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Performance mode" />
+                        <ComboBox x:Name="ConfigPerformance" SelectedIndex="0" AutomationProperties.Name="Performance mode">
+                          <ComboBoxItem Content="Default" /><ComboBoxItem Content="On" /><ComboBoxItem Content="Off" />
+                        </ComboBox>
+                      </StackPanel>
+                    </WrapPanel>
+                    <Button x:Name="ConfigPreviewButton" Classes="chrome" Content="Review settings" IsEnabled="False" />
+                  </StackPanel>
+                  <SelectableTextBlock x:Name="ConfigPreviewText" TextWrapping="Wrap" IsVisible="False" />
                   <TextBox x:Name="ProposedOptions" IsVisible="False" IsReadOnly="True" TextWrapping="Wrap"
                            AutomationProperties.Name="Proposed Steam launch options" />
                   <CheckBox x:Name="ConfirmCheck" IsVisible="False">

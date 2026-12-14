@@ -111,6 +111,26 @@ def main():
         assert snapshot(fixture) == before, "Scan or plan modified the Steam fixture"
         print("Scan/plan JSON, deterministic output, exit codes and unchanged fixture: OK")
 
+        batch = [*cli, "profile", "update-all", "--steam-root", str(root), "--json"]
+        empty = subprocess.run([*batch, "--confirm-offline"], check=True, capture_output=True)
+        assert not empty.stderr and json.loads(empty.stdout) == []
+        no_consent = subprocess.run(batch, capture_output=True)
+        assert no_consent.returncode == 3 and not no_consent.stdout
+        invalid = subprocess.run([*batch, "--appid", "42", "--confirm-offline"], capture_output=True)
+        assert invalid.returncode == 2 and not invalid.stdout
+        assert snapshot(fixture) == before
+
+        (root / "steamapps/appmanifest_1462040.acf").write_text(
+            '"AppState" { "appid" "1462040" "installdir" "Missing pinned game" }', encoding="utf-8"
+        )
+        before = snapshot(fixture)
+        failed = subprocess.run([*batch, "--confirm-offline"], capture_output=True)
+        assert failed.returncode == 1 and not failed.stderr
+        outcome, = json.loads(failed.stdout)
+        assert outcome["appId"] == 1462040 and outcome["result"] is None and outcome["error"]
+        assert snapshot(fixture) == before
+        print("Profile Update All argument checks, per-game JSON errors and unchanged fixture: OK")
+
 
 if __name__ == "__main__":
     main()

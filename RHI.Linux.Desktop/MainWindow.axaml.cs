@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
         explicitRoot = root;
         InitializeComponent();
         InitializeLayouts();
+        InitializeProfileSettings();
         Opened += async (_, _) => await RefreshAsync();
         SizeChanged += (_, _) => FitLayout();
         Closing += (_, e) => { if (busy) e.Cancel = true; };
@@ -88,7 +89,7 @@ public sealed partial class MainWindow : Window
         {
             if (e.Key != Key.Escape || busy || (!Drawer.IsVisible && !ProfileEditor.IsVisible))
                 return;
-            if (ReviewPanel.IsVisible) CloseReview();
+            if (ReviewPanel.IsVisible && !libraryReview) CloseReview();
             else CloseDrawer();
             e.Handled = true;
         };
@@ -96,7 +97,11 @@ public sealed partial class MainWindow : Window
         LaunchButton.Click += (_, _) => ReviewLaunch();
         PlanButton.Click += async (_, _) => await ReviewInstallAsync();
         RestoreButton.Click += (_, _) => ReviewRestore();
-        CancelButton.Click += (_, _) => CloseReview();
+        CancelButton.Click += (_, _) =>
+        {
+            if (libraryReview) CloseDrawer();
+            else CloseReview();
+        };
         ConfirmCheck.IsCheckedChanged += (_, _) => UpdateApplyButton();
         ApplyButton.Click += async (_, _) => await ApplyAsync();
     }
@@ -263,8 +268,10 @@ public sealed partial class MainWindow : Window
     private void ShowGame()
     {
         CloseDrawer();
+        inventory = null;
         if (Source is not { } source || Selection is not { } row)
         {
+            SyncProfileActions();
             Badges.IsVisible = LaunchButton.IsVisible = Diagnostics.IsVisible = false;
             SyncLayoutContent();
             Headline.Text = Source is null ? "No Steam library found" : "No games match this view";
@@ -273,7 +280,6 @@ public sealed partial class MainWindow : Window
             Announce(Source is null ? "Waiting for a Steam library." : "No games shown.");
             return;
         }
-        inventory = null;
         CurrentOptions.Text = "";
         var game = row.Game;
         Headline.Text = row.Title;
@@ -317,6 +323,7 @@ public sealed partial class MainWindow : Window
         {
             TransactionPhase.Installed => "Installed by RHI",
             TransactionPhase.Applying => "Installation interrupted",
+            TransactionPhase.Updating => "Update interrupted",
             TransactionPhase.Restoring => "Restoration interrupted",
             _ => ReshadeTile.IsEnabled ? "Not installed by RHI" : "No pinned profile"
         };
@@ -331,10 +338,12 @@ public sealed partial class MainWindow : Window
             GameCountText.Text = $"{(GamePicker.ItemsSource as GameRow[])?.Length ?? 0} shown  ·  "
                 + $"{games.Count(item => transactions.TryGetValue((source.Root, item.Game.AppId, item.Game.Library), out var entry) && entry.Phase == TransactionPhase.Installed)} ReShade";
         }
+        SyncProfileActions();
         ManagedState.Text = inventory?.Phase switch
         {
-            TransactionPhase.Installed => "Installed by RHI. Restoration only touches files in this transaction.",
-            TransactionPhase.Applying => "An installation was interrupted. Use `profile resume` in the CLI before reviewing it again.",
+            TransactionPhase.Installed => (inventory.Profile is { } pin ? $"ReShade {pin.ReShadeVersion} · " : "")
+                + $"{inventory.Files.Count} files managed by RHI.",
+            TransactionPhase.Applying or TransactionPhase.Updating => "An installation or update was interrupted. Resume the profile before launching.",
             TransactionPhase.Restoring => "Restoration was interrupted. Review it to continue.",
             TransactionPhase.Removed => "Restored. No files are currently managed by this transaction.",
             _ => "This action is limited to the pinned offline profile. A unique installation and an initialized Proton prefix are required."
@@ -378,10 +387,10 @@ public sealed partial class MainWindow : Window
             return;
         CloseReview();
         restoring = true;
-        ReviewHeading.Text = "Restoration plan";
-        ReviewText.Text = "Remove the files recorded in the RHI transaction:\n"
+        ReviewHeading.Text = "Remove managed mods";
+        ReviewText.Text = "Restore only the files recorded in this RHI transaction:\n"
             + string.Join("\n", inventory.Files.Select(file => file.Name))
-            + "\n\nIf a file was changed externally, RHI will stop. Restore the original launch options in Steam separately.";
+            + "\n\nRHI stops if a managed file changed. Before launching without mods, restore the original Steam launch options and check for third-party mods. ReShade settings stay in place.";
         ConfirmLabel.Text = "Steam and the game are closed.";
         ApplyButton.Content = "Restore original files";
         ApplyButton.IsVisible = ConfirmCheck.IsVisible = true;
@@ -411,7 +420,14 @@ public sealed partial class MainWindow : Window
 
     private async Task ApplyAsync()
     {
-        if (Source is not { } source || Selection is not { } row || ConfirmCheck.IsChecked != true)
+        if (ConfirmCheck.IsChecked != true)
+            return;
+        if (reviewedProfileAction is { } action)
+        {
+            await action();
+            return;
+        }
+        if (Source is not { } source || Selection is not { } row)
             return;
         if (launching)
         {
@@ -442,7 +458,7 @@ public sealed partial class MainWindow : Window
             var result = await Task.Run(async () =>
             {
                 if (remove)
-                    return profiles.Remove(source.Root, row.Game.AppId, id);
+                    return profiles.WithoutManagedMods(source.Root, row.Game.AppId, true, id).Restoration;
                 await RequireFlatpakAccessAsync(source, row.Game.AppId);
                 return await profiles.InstallReviewedAsync(reviewed!, confirmedOffline: true);
             });
@@ -455,7 +471,7 @@ public sealed partial class MainWindow : Window
                 ApplyFilter();
                 ShowGame();
             }
-            Announce(remove ? "Restoration complete. Check the original launch options in Steam."
+            Announce(remove ? "Managed mods removed. ReShade settings and Steam launch options were not changed."
                 : "Verified files installed. Review the proposed launch options before starting Steam.");
             if (!remove && reviewed!.Preview.SteamOptions.Proposal is { } proposal)
             {
@@ -495,6 +511,10 @@ public sealed partial class MainWindow : Window
     private void CloseReview()
     {
         plan = null;
+        reviewedProfileAction = null;
+        libraryReview = false;
+        ProfilePanel.IsVisible = true;
+        ConfigInputs.IsVisible = ConfigPreviewText.IsVisible = false;
         restoring = launching = false;
         ProfileActions.IsVisible = true;
         ReviewPanel.IsVisible = ProposedOptions.IsVisible = ConfirmCheck.IsVisible = ApplyButton.IsVisible = false;

@@ -1,10 +1,10 @@
-# RHI Linux — bureau et paquet x64 (S06)
+# RHI Linux — bureau et paquet x64 (S06–S07)
 
 RHI Linux gère les profils épinglés ReShade + RenoDX pour une sélection de jeux Windows sous Proton. Il ne configure pas Steam et ne modifie pas ses permissions. La fenêtre peut remettre l'URI Steam d'un profil installé et vérifié au gestionnaire du bureau, après confirmation. Ne pas utiliser un profil avec un anti-cheat actif.
 
 ## Lancer
 
-Dans le dépôt : `devenv shell -- dotnet run --project RHI.Linux.Desktop`. Le bureau utilise Avalonia et X11 (XWayland sur une session Wayland) ; le CLI reste indépendant de l'interface et de WinUI.
+Dans le dépôt : `devenv shell -- dotnet run --project RHI.Linux.Desktop`. Le shell expose Fontconfig et les bibliothèques X11 à Skia/Avalonia, y compris sur NixOS ; relancer la commande depuis un nouveau shell si l'ancien avait été ouvert avant la mise à jour de `devenv.nix`. Le bureau utilise Avalonia et X11 (XWayland sur une session Wayland) ; le CLI reste indépendant de l'interface et de WinUI.
 
 Pour tester le même paquet sans SDK ou shell de développement :
 
@@ -36,10 +36,20 @@ Le sélecteur supérieur reprend les trois modes de WinUI, avec **Tabs** par dé
 
 Dans **Settings**, choisir la source Steam si nécessaire. Sélectionner le jeu, puis **ReShade** ou **RenoDX HDR** pour ouvrir le profil commun aux deux composants. Copier les options de lancement présentes (champ vide si Steam n'en affiche aucune), puis **Review installation**. Examiner les chemins et l'option proposée ; fermer Steam et le jeu et confirmer l'usage hors anti-cheat avant **Install verified files**. Ne pas copier l'option avant d'avoir lu le résultat. Les options restent du ressort de l'utilisateur.
 
-Pour retirer les fichiers du profil, choisir **Review restoration**, vérifier la liste et confirmer. Le moteur vérifie l'inventaire et n'écrase pas une modification externe. Le bureau n'annonce pas un chargement ou du HDR, et n'automatise pas les réglages. Une installation interrompue reste récupérable avec le CLI `profile resume` (cf. [PROTON-PROFILES.md](PROTON-PROFILES.md)).
+### Essayer le parcours S07 sur un jeu
+
+**Kingdom Come: Deliverance II**, solo/DX12, est le premier candidat : le chargement du profil a été confirmé lors de S04. Relever les options de lancement d'origine et vérifier l'absence de conflit avant de confirmer l'installation. Le jeu et Steam doivent être fermés pendant les écritures.
+
+1. Dans **Tabs → Overview → ReShade**, entrer les options Steam d'origine, puis **Review installation → Install verified files**. Conserver l'option proposée pour la remettre dans Steam plus tard.
+2. Avant de lancer le jeu, choisir **Configure ReShade**, mettre **FPS counter** sur **On**, puis **Review settings → Create ReShade.ini**. Le **Performance mode** et un preset local déjà présent à côté de l'exécutable sont optionnels. Un INI existant bloque la création ; il n'est pas écrasé ni déplacé.
+3. **Check for update** vérifie le jeu sélectionné ; **Update All** vérifie les profils gérés de la source Steam courante et affiche les résultats par jeu. Avec les mêmes versions épinglées, le résultat normal est **Already current**, sans téléchargement ni réécriture. Une transaction interrompue peut être reprise par **Resume profile**.
+4. Appliquer dans Steam les options proposées, puis utiliser **Launch**, en recopiant les options effectivement enregistrées pour les faire vérifier. Contrôler en jeu l'affichage du compteur et, indépendamment, le log ReShade. L'interface ne vérifie ni le chargement ni le HDR.
+5. Fermer le jeu et Steam. Choisir **Remove managed mods**, relire la liste, puis confirmer. Le moteur refuse de toucher un fichier géré modifié. Rétablir exactement les options Steam d'origine avant de relancer. L'INI et les fichiers tiers sont conservés ; si l'INI était absent au départ, n'archiver la nouvelle configuration qu'après avoir confirmé qu'elle vient bien de l'essai.
+
+Ce parcours couvre les fonctions S07 actuellement portées. Il ne teste pas le passage entre deux versions officielles ni les canaux, les packs shaders/add-ons ou l'édition d'un INI existant. Les commandes équivalentes restent disponibles dans [PROTON-PROFILES.md](PROTON-PROFILES.md).
 
 **Launch** s'active pour un profil installé par RHI. Les fichiers sont à nouveau vérifiés ; les options doivent déjà être configurées dans Steam, et le profil doit rester hors anti-cheat. Le bureau reprend le même chemin `steam://` que le CLI ; il ne choisit pas le client par défaut et ne prouve pas le chargement du jeu.
 
-Les trois dispositions couvrent le parcours S06. Les collections, les réglages de composants, l'édition des illustrations et les autres fonctions WinUI hors périmètre ne sont pas simulées.
+Les trois dispositions réutilisent le même éditeur de profil. Les collections, les réglages de composants non portés, l'édition des illustrations et les autres fonctions WinUI hors périmètre ne sont pas simulées.
 
 Le [statut de validation](ROADMAP.md#passation) distingue NixOS, Linux non-NixOS, Steam Flatpak et Steam Deck (Desktop Mode / Game Mode).

@@ -170,7 +170,8 @@ public sealed partial class MainWindow
         bool shortWindow = Bounds.Height < 560;
         Classes.Set("compact", compact);
         Classes.Set("shortWindow", shortWindow);
-        ModsButton.Content = Bounds.Width < 790 ? "Mods" : "Available Mods";
+        HeaderTagline.IsVisible = Bounds.Width >= 790;
+        ModsButton.Content = HeaderTagline.IsVisible ? "Available Mods" : "Mods";
         double sidebar = compact ? 218 : 300;
         Workspace.ColumnDefinitions[0].Width = new GridLength(shelf ? 0 : sidebar);
         LibrarySearch.Width = shelf ? 248 : sidebar - 20;

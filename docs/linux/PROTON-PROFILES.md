@@ -40,6 +40,41 @@ Le préfixe Proton doit déjà exister, initialisé en lançant le jeu **sans mo
 
 Codes de sortie : `0` succès, `1` erreur d'artefact/système, `2` arguments invalides, `3` refus de transaction ou de profil. `scan` et `plan` restent en lecture seule.
 
+## S07 — Inventaire et cycle des mises à jour
+
+Même racine et même AppID que pour `profile preview`. Garder Steam, le jeu et les autres installateurs arrêtés pendant toute écriture.
+
+```sh
+dotnet run --project RHI.Linux.Cli -- profile inventory --steam-root "$STEAM_ROOT" --appid "$APP_ID" --json
+dotnet run --project RHI.Linux.Cli -- profile update --steam-root "$STEAM_ROOT" --appid "$APP_ID" --confirm-offline --json
+dotnet run --project RHI.Linux.Cli -- profile update-all --steam-root "$STEAM_ROOT" --confirm-offline --json
+dotnet run --project RHI.Linux.Cli -- profile no-mods --steam-root "$STEAM_ROOT" --appid "$APP_ID" --confirm-offline --json
+```
+
+- **Inventaire** : lit uniquement le journal publié, sans créer d'état ni certifier l'état réel du disque. Les nouveaux journaux indiquent AppID, version ReShade, empreinte de l'installeur et empreintes des fichiers. Les journaux S06 restent lisibles ; seul un jeu d'empreintes approuvé permet de les reconnaître.
+- **Update** : remplace explicitement les fichiers gérés par les artefacts approuvés dans cette version de RHI, à noms de cible identiques. Une réinstallation ordinaire conserve la version encore installée ; un résultat inchangé n'entraîne aucun téléchargement. Un changement inattendu des fichiers gérés entraîne un refus, et une erreur d'artefact ne déclenche pas de retrait préalable. Les INI utilisateur et les préfixes ne sont pas modifiés. Une interruption après publication du journal se reprend par `profile resume`, sans téléchargement. Aucun nouveau canal ni aucune nouvelle version officielle ne sont ajoutés par cette étape.
+- **Update All** : traite les jeux épinglés détectés indépendamment, sans installer de profil absent ni réactiver un profil retiré. Le JSON donne un résultat ou une erreur par AppID ; les erreurs incluent les installations épinglées non résolues. Le code de sortie est `1` si au moins un jeu échoue, même si d'autres ont réussi. Ce n'est pas une transaction globale.
+- **Sans mods gérés** : restaure uniquement ce que RHI possède. Le CLI ne lance rien et ne change pas les options Steam. Vérifier les mods tiers et rétablir les options Steam d'origine avant de lancer le jeu : ce résultat ne certifie pas un jeu vanilla.
+
+Les mêmes actions sont disponibles dans le [parcours de bureau](DESKTOP.md#essayer-le-parcours-s07-sur-un-jeu). Le bureau et le CLI partagent l'inventaire et les règles de transaction.
+
+### Initialiser les préférences ReShade
+
+Après `profile install` et **avant le premier lancement**, Steam et le jeu étant arrêtés :
+
+```sh
+dotnet run --project RHI.Linux.Cli -- profile config-preview --steam-root "$STEAM_ROOT" \
+  --appid "$APP_ID" --show-fps on --json
+dotnet run --project RHI.Linux.Cli -- profile config-init --steam-root "$STEAM_ROOT" \
+  --appid "$APP_ID" --show-fps on --review-token "$REVIEW_TOKEN" --confirm-offline --json
+```
+
+Lire d'abord l'INI proposé et reprendre son `reviewToken` à l'identique. On peut également préciser `--performance-mode on|off` et `--preset "Local preset.ini"` dans les **deux** commandes. Le preset doit déjà être à côté de l'exécutable, en UTF-8 et sans lien ; la validation reprend le détecteur WinUI partagé. RHI épingle ses octets pendant la revue mais ne le copie pas et ne fournit pas les shaders qu'il référence. Le jeton est lié à l'AppID, à l'installation, au préfixe, à la transaction et aux octets revus.
+
+`config-init` crée uniquement un **nouveau** `ReShade.ini` et refuse tout INI ReShade existant, même avec une casse différente. Le fichier est une préférence utilisateur : ReShade peut le réécrire, et `remove` ou `no-mods` le laisse en place. Pour un essai réversible, relever l'absence initiale et, après le test, archiver l'INI créé uniquement s'il a bien été identifié comme appartenant à cet essai. Une nouvelle installation continuera à signaler une configuration existante. Les options Steam d'origine doivent être restaurées séparément.
+
+Premier essai conseillé : **Kingdom Come: Deliverance II (1771300)** en solo/DX12, sans preset externe. Après accord, vérifier en lecture seule l'absence d'INI et de conflits, puis essayer `--show-fps on` pour observer un réglage visible. Relever le log de chargement, l'affichage FPS et le retour à l'état initial séparément ; cela ne valide ni les shaders ni le HDR.
+
 ## Validation réelle
 
 **Kingdom Come: Deliverance II — DX12/x64, GE-Proton11-18, RTX 5080 (pilote Linux 620.85.02).** ReShade `6.9.0.2243` s'est initialisé via `dxgi.dll` ; le log atteste le chargement de `renodx-kingdomcome2.addon64`, l'enregistrement de RenoDX `0.2026.1112.413` et des remplacements de pipelines D3D12. Après fermeture du jeu par l'utilisateur, l'option Steam temporaire a été retirée et les deux DLL désinstallées. La comparaison du dossier cible ne détecte aucun fichier initial perdu ou modifié ; seul `ReShade.log`, généré par l'essai, a été laissé comme preuve. Rendu et HDR non confirmés.
@@ -52,4 +87,4 @@ Après accord sur les jeux, leurs chemins et les écritures, valider un jeu à l
 2. Installer, appliquer les options dans Steam avec accord, lancer via Steam. Conserver la preuve du chargement ReShade **et** de l'add-on RenoDX (log ou overlay). Noter séparément qualité de l'image et HDR ; ni le lancement ni le chargement ne prouvent le HDR.
 3. Fermer le jeu, retirer le profil et restaurer exactement les options Steam d'origine. Comparer à l'état initial. ReShade et RenoDX peuvent créer INI, logs ou autres fichiers pendant le jeu : ils ne sont **pas** attribués à RHI, et leur retrait éventuel nécessite identification par rapport à l'état initial et accord distinct. Ne pas effacer de fichier préexistant.
 
-`python3 tools/test-linux-profile-smoke.py` reproduit le téléchargement, l'installation, la réapplication et le retrait des véritables artefacts sur des bibliothèques jetables, sans lancement. Ce test réseau est volontairement hors CI : les tests CI compilent et extraient des fixtures locales sans dépendre de snapshots externes.
+`python3 tools/test-linux-profile-smoke.py` reproduit le téléchargement, l'installation, la réapplication, la configuration et le retrait des véritables artefacts sur des bibliothèques jetables, sans lancement. Utiliser `--appid 1771300` pour limiter à KCD II. Ce test réseau est volontairement hors CI : les tests CI compilent et extraient des fixtures locales sans dépendre de snapshots externes.

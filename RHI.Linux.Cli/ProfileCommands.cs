@@ -1,12 +1,14 @@
 using System.Globalization;
 using RHI.Linux.Profiles;
 
-internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot, string? Options, bool ConfirmedOffline)
+internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot, string? Options, bool ConfirmedOffline,
+    ReShadeSettings? Settings, string? ReviewToken)
 {
     internal static ProfileCommand? Parse(string[] args)
     {
         if (args is not ["profile", var verb, ..]
-            || verb is not ("preview" or "verify-assets" or "install" or "resume" or "remove" or "launch"))
+            || verb is not ("preview" or "verify-assets" or "install" or "resume" or "remove" or "launch"
+                or "inventory" or "update" or "update-all" or "no-mods" or "config-preview" or "config-init"))
             return null;
         var flags = new HashSet<string>(StringComparer.Ordinal);
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -18,12 +20,14 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
                 if (!flags.Add(key))
                     return null;
             }
-            else if (key is not ("--appid" or "--steam-root" or "--steam-options") || ++i >= args.Length
+            else if (key is not ("--appid" or "--steam-root" or "--steam-options" or "--preset" or "--performance-mode"
+                or "--show-fps" or "--review-token") || ++i >= args.Length
                 || !values.TryAdd(key, args[i]))
                 return null;
         }
-        if (!flags.Contains("--json") || !uint.TryParse(values.GetValueOrDefault("--appid"), NumberStyles.None,
-            CultureInfo.InvariantCulture, out uint id) || id == 0)
+        uint id = 0;
+        if (!flags.Contains("--json") || (verb == "update-all" ? values.ContainsKey("--appid")
+            : !uint.TryParse(values.GetValueOrDefault("--appid"), NumberStyles.None, CultureInfo.InvariantCulture, out id) || id == 0))
             return null;
         string? root = values.GetValueOrDefault("--steam-root");
         string? options = values.GetValueOrDefault("--steam-options");
@@ -31,10 +35,26 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
         if (verb == "verify-assets" ? root is not null || options is not null || confirmed : string.IsNullOrWhiteSpace(root)
             || root.StartsWith("--", StringComparison.Ordinal))
             return null;
-        if ((verb is "resume" or "remove") && options is not null || (verb is "preview" or "remove") && confirmed)
+        if (options is not null && verb is not ("preview" or "install" or "launch")
+            || confirmed && verb is "preview" or "remove" or "inventory" or "config-preview")
             return null;
-        return new(verb, id, root, options, confirmed);
+
+        string? preset = values.GetValueOrDefault("--preset");
+        string? performance = values.GetValueOrDefault("--performance-mode");
+        string? fps = values.GetValueOrDefault("--show-fps");
+        string? reviewToken = values.GetValueOrDefault("--review-token");
+        bool configuring = verb is "config-preview" or "config-init";
+        bool hasSettings = preset is not null || performance is not null || fps is not null;
+        if (configuring != hasSettings
+            || performance is not (null or "on" or "off") || fps is not (null or "on" or "off")
+            || (verb == "config-init" ? reviewToken is not { Length: 64 } || !reviewToken.All(char.IsAsciiHexDigitLower)
+                : reviewToken is not null))
+            return null;
+        ReShadeSettings? settings = configuring ? new(preset, ParseToggle(performance), ParseToggle(fps)) : null;
+        return new(verb, id, root, options, confirmed, settings, reviewToken);
     }
+
+    private static bool? ParseToggle(string? value) => value is null ? null : value == "on";
 
     internal async Task<object> ExecuteAsync()
     {
@@ -47,6 +67,12 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
             "resume" => workflow.Resume(SteamRoot!, AppId, ConfirmedOffline),
             "remove" => workflow.Remove(SteamRoot!, AppId),
             "launch" => await workflow.LaunchAsync(SteamRoot!, AppId, Options, ConfirmedOffline),
+            "inventory" => new { AppId, Inventory = workflow.GetManagedInventory(SteamRoot!, AppId) },
+            "update" => await workflow.UpdateAsync(SteamRoot!, AppId, ConfirmedOffline),
+            "update-all" => await workflow.UpdateAllAsync(SteamRoot!, ConfirmedOffline),
+            "no-mods" => workflow.WithoutManagedMods(SteamRoot!, AppId, ConfirmedOffline),
+            "config-preview" => workflow.PreviewConfiguration(SteamRoot!, AppId, Settings!),
+            "config-init" => workflow.InitializeConfiguration(SteamRoot!, AppId, Settings!, ReviewToken!, ConfirmedOffline),
             _ => throw new InvalidOperationException("Unknown profile command.")
         };
     }
@@ -56,5 +82,11 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
         Console.Error.WriteLine("       profile verify-assets --appid <id> --json");
         Console.Error.WriteLine("       profile preview|install|resume|remove|launch --steam-root <path> --appid <id> --json");
         Console.Error.WriteLine("           [--steam-options <current string>] [--confirm-offline for install, resume, launch]");
+        Console.Error.WriteLine("       profile inventory --steam-root <path> --appid <id> --json");
+        Console.Error.WriteLine("       profile update|no-mods --steam-root <path> --appid <id> --confirm-offline --json");
+        Console.Error.WriteLine("       profile update-all --steam-root <path> --confirm-offline --json");
+        Console.Error.WriteLine("       profile config-preview|config-init --steam-root <path> --appid <id> --json");
+        Console.Error.WriteLine("           [--preset <local.ini>] [--performance-mode on|off] [--show-fps on|off]");
+        Console.Error.WriteLine("           config-init requires --review-token <token> and --confirm-offline");
     }
 }

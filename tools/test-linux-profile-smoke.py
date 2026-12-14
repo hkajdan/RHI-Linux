@@ -1,5 +1,6 @@
 """Opt-in network smoke test. Run after building the CLI; never targets real Steam."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -54,7 +55,12 @@ def fixture(steam, library, appid, relative_exe, machine):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--appid", type=int, choices=[profile[0] for profile in PROFILES])
+    args = parser.parse_args()
     for appid, relative_exe, machine in PROFILES:
+        if args.appid is not None and appid != args.appid:
+            continue
         with TemporaryDirectory(prefix="rhi s04 assets smoke ") as temporary:
             base = Path(temporary)
             steam, library = base / "Steam root", base / "External library"
@@ -69,6 +75,8 @@ def main():
                     raise RuntimeError(result.stderr.decode(errors="replace"))
                 return json.loads(result.stdout)
 
+            preset = exe.parent / "Fixture preset.ini"
+            preset.write_text("Techniques=Fixture@Fixture.fx\n", encoding="utf-8")
             before = contents(library)
             original_options = "-fixture"
             options_flag = ("--steam-options", original_options)
@@ -84,9 +92,19 @@ def main():
                 assert path.stat().st_size == entry["size"] and digest(path) == entry["sha256"]
             reapplied = run("install", *options_flag, "--confirm-offline")
             assert not reapplied["changed"]
-            removed = run("remove")
-            assert removed["inventory"]["phase"] == "removed" and contents(library) == before
-            print(f"AppID {appid}: official pinned assets installed and reverted on temporary fixture")
+            ini = exe.parent / "ReShade.ini"
+            config_flags = ("--preset", preset.name, "--show-fps", "on")
+            review = run("config-preview", *config_flags)
+            assert Path(review["path"]) == ini and review["presetSha256"] == digest(preset)
+            assert not ini.exists() and "[OVERLAY]\r\nShowFPS=1" in review["ini"]
+            assert run("config-init", *config_flags, "--review-token", review["reviewToken"],
+                       "--confirm-offline") == review and digest(ini) == review["sha256"]
+            remove = run("no-mods", "--confirm-offline")
+            assert remove["restoration"]["inventory"]["phase"] == "removed"
+            assert digest(ini) == review["sha256"]
+            ini.unlink()  # Fixture cleanup; RHI intentionally leaves user-owned preferences.
+            assert contents(library) == before
+            print(f"AppID {appid}: official pinned assets installed, local INI reviewed, and managed files reverted")
 
 
 if __name__ == "__main__":

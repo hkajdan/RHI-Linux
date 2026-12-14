@@ -1,4 +1,4 @@
-# Matrice de parité Linux — révision S06
+# Matrice de parité Linux — révision S07 (partielle)
 
 Référence logicielle : **RHI-2.9.6.9** (`658c4b1971d9c3850eb62b607d89951c69eb1c68`).
 Catalogue de planification : [verrou versionné](../../catalog/manifest.lock.json), format 2.
@@ -17,6 +17,9 @@ Statuts : **partagé** = même implémentation ; **adapté et validé** = adapta
 | Interface upstream : Classic+, Tabs et Spotlight | adapté et validé | Sections repliables, onglets et cartes, ou bannière/carrousel et panneau latéral. Navigation, sélection, préférence et actions S06 sur une fixture commune sous Debian 12/Xvfb. |
 | Lancement Steam du profil depuis le bureau | adapté et validé | Fichiers et options revérifiés ; remise de l'URI au gestionnaire factice. Le lancement réel n'est pas prouvé par S06. |
 | Fonctions WinUI au-delà de S06 (collections, réglages des composants, contrôleurs, illustrations personnalisées) | non testé | Les trois dispositions ne promettent pas ces comportements ; aucune parité déduite des contrôles visibles. |
+| Inventaire et mise à jour des profils épinglés | adapté et validé | CLI et bureau sur fixtures : mise à jour à noms identiques, reprise, Update All par jeu, retrait des seuls fichiers gérés. Aucune nouvelle version officielle installée. |
+| Preset local et initialisation INI ReShade | adapté et validé | CLI et bureau sur fixture KCD II, avec les DLL officielles : sélection du preset, performance/FPS configurables, création sans écrasement et préférences conservées au retrait. Sur KCD II en DX12, compteur FPS affiché et overlay ouvert avec Home ; rendu du preset et retour arrière de cet essai non vérifiés. |
+| Canaux ReShade, import de shaders/add-ons et édition d'un INI existant | non testé | Non portés. |
 | Découverte Steam Flatpak et diagnostic de volume | adapté et validé | Fixtures natives/Flatpak, accès hôte et sandbox séparés (réponses simulées) ; client Steam Flatpak réel **non testé**. |
 | Deck Desktop Mode / Game Mode | non testé | Aucun Deck utilisé. |
 | Heroic/Lutris, OptiScaler, Luma, DXVK, Vulkan, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |

@@ -8,13 +8,15 @@ public sealed class SteamDiscoveryTests : IDisposable
 {
     private readonly string home = Directory.CreateTempSubdirectory("rhi-discovery-").FullName;
 
-    [Fact]
-    public async Task DiscoveryKeepsNativeAndFlatpakSeparateAndDiagnosesOneSidedVolumes()
+    [Theory]
+    [InlineData("")]
+    [InlineData("/")]
+    public async Task DiscoveryKeepsNativeAndFlatpakSeparateAndDiagnosesOneSidedVolumes(string aliasSuffix)
     {
         var native = Library(".local/share/Steam");
         var alias = Path.Combine(home, ".steam");
         Directory.CreateDirectory(alias);
-        Directory.CreateSymbolicLink(Path.Combine(alias, "steam"), native);
+        Directory.CreateSymbolicLink(Path.Combine(alias, "steam"), native + aliasSuffix);
         var flatpak = Library(".var/app/com.valvesoftware.Steam/.local/share/Steam");
         var hostOnly = Library("host only");
         var sandboxOnly = Path.Combine(home, "not mounted");

@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     private sealed record GameRow(SteamGame Game, string? CoverPath)
     {
         public string Title => Game.Name ?? Path.GetFileName(Game.GameDirectory);
-        public string? Api => ProfileWorkflow.GetPinnedTarget(Game.AppId)?.Api.ToString().Replace("DirectX", "DX", StringComparison.Ordinal);
+        public string? Api => DesktopTarget(Game.AppId)?.Api.ToString().Replace("DirectX", "DX", StringComparison.Ordinal);
     }
 
     private sealed record LibrarySnapshot(SteamDiscoveryResult Discovery,
@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         InitializeLayouts();
         InitializeProfileSettings();
+        InitializeVulkanProfile();
         Opened += async (_, _) => await RefreshAsync();
         SizeChanged += (_, _) => FitLayout();
         Closing += (_, e) => { if (busy) e.Cancel = true; };
@@ -120,12 +121,12 @@ public sealed partial class MainWindow : Window
                 foreach (var source in discovery.Sources)
                 foreach (var game in source.Scan.Games)
                 {
-                    if (game.DuplicateAppId || !ProfileWorkflow.HasPinnedProfile(game.AppId)
+                    if (game.DuplicateAppId || DesktopTarget(game.AppId) is null
                         || game.Prefix.Status != SteamPrefixStatus.Found)
                         continue;
                     try
                     {
-                        if (profiles.GetManagedInventory(source.Root, game.AppId) is { } entry)
+                        if ((IsRdr2(game.AppId) ? rdr2.Inventory(source.Root) : profiles.GetManagedInventory(source.Root, game.AppId)) is { } entry)
                             managed[(source.Root, game.AppId, game.Library)] = entry;
                     }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or BadImageFormatException) { }
@@ -195,7 +196,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowAvailableMods()
     {
-        string[] titles = games.Where(row => ProfileWorkflow.HasPinnedProfile(row.Game.AppId))
+        string[] titles = games.Where(row => DesktopTarget(row.Game.AppId) is not null)
             .Select(row => row.Title).Distinct().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
         OpenDrawer("Available Mods", titles.Length == 0 ? "No pinned ReShade + RenoDX profiles for the selected Steam library."
             : "Pinned ReShade + RenoDX profiles in this library:\n\n" + string.Join("\n", titles));
@@ -209,9 +210,11 @@ public sealed partial class MainWindow : Window
 
     private void ShowProfile(string title)
     {
-        if (Selection is not { } row || !ProfileWorkflow.HasPinnedProfile(row.Game.AppId))
+        if (Selection is not { } row || DesktopTarget(row.Game.AppId) is null)
             return;
-        const string description = "This Linux profile installs ReShade and RenoDX together.";
+        string description = IsRdr2(row.Game.AppId)
+            ? "Experimental Vulkan profile for Story Mode only. Uses a layer scoped to this Proton prefix."
+            : "This Linux profile installs ReShade and RenoDX together.";
         if (layout == MainLayout.Tabs && currentTab is not null)
             SelectTab(null);
         if (layout == MainLayout.Classic)
@@ -287,7 +290,7 @@ public sealed partial class MainWindow : Window
         Badges.IsVisible = LaunchButton.IsVisible = true;
         SyncLayoutContent();
         SourceBadge.Text = source.Kind == SteamSourceKind.Flatpak ? "Steam Flatpak" : "Steam";
-        var target = ProfileWorkflow.GetPinnedTarget(game.AppId);
+        var target = DesktopTarget(game.AppId);
         ArchitectureText.Text = target?.Architecture;
         ApiText.Text = target?.Api.ToString().Replace("DirectX", "DX", StringComparison.Ordinal);
         ApiBadge.IsVisible = ArchitectureBadge.IsVisible = target is not null;
@@ -354,6 +357,11 @@ public sealed partial class MainWindow : Window
     {
         if (Source is not { } source || Selection is not { } row)
             return;
+        if (IsRdr2(row.Game.AppId))
+        {
+            await ReviewVulkanInstallationAsync(source, row.Game);
+            return;
+        }
         CloseReview();
         string options = CurrentOptions.Text ?? "";
         await RunAsync("Checking executable and profile targets…", async () =>
@@ -390,6 +398,7 @@ public sealed partial class MainWindow : Window
         ReviewHeading.Text = "Remove managed mods";
         ReviewText.Text = "Restore only the files recorded in this RHI transaction:\n"
             + string.Join("\n", inventory.Files.Select(file => file.Name))
+            + (inventory.WineVulkanRegistryValue is null ? "" : "\nThe Vulkan registry value in the Proton prefix will also be removed.")
             + "\n\nRHI stops if a managed file changed. Before launching without mods, restore the original Steam launch options and check for third-party mods. ReShade settings stay in place.";
         ConfirmLabel.Text = "Steam and the game are closed.";
         ApplyButton.Content = "Restore original files";
@@ -440,8 +449,10 @@ public sealed partial class MainWindow : Window
                 var result = await Task.Run(async () =>
                 {
                     await RequireFlatpakAccessAsync(source, row.Game.AppId);
-                    return await profiles.LaunchAsync(source.Root, row.Game.AppId, options,
-                        confirmedOffline: true, reviewedTransactionId: transactionId);
+                    return IsRdr2(row.Game.AppId)
+                        ? await rdr2.LaunchAsync(source.Root, options, confirmedOffline: true, reviewedId: transactionId)
+                        : await profiles.LaunchAsync(source.Root, row.Game.AppId, options,
+                            confirmedOffline: true, reviewedTransactionId: transactionId);
                 });
                 CloseDrawer();
                 Announce($"Handed {result.SteamUri} to the desktop Steam handler. Game loading is not verified.");
@@ -458,7 +469,8 @@ public sealed partial class MainWindow : Window
             var result = await Task.Run(async () =>
             {
                 if (remove)
-                    return profiles.WithoutManagedMods(source.Root, row.Game.AppId, true, id).Restoration;
+                    return IsRdr2(row.Game.AppId) ? rdr2.Remove(source.Root, true, id)
+                        : profiles.WithoutManagedMods(source.Root, row.Game.AppId, true, id).Restoration;
                 await RequireFlatpakAccessAsync(source, row.Game.AppId);
                 return await profiles.InstallReviewedAsync(reviewed!, confirmedOffline: true);
             });
@@ -514,14 +526,15 @@ public sealed partial class MainWindow : Window
         reviewedProfileAction = null;
         libraryReview = false;
         ProfilePanel.IsVisible = true;
-        ConfigInputs.IsVisible = ConfigPreviewText.IsVisible = false;
+        ConfigInputs.IsVisible = ConfigPreviewText.IsVisible = VulkanAssetsPanel.IsVisible = false;
         restoring = launching = false;
         ProfileActions.IsVisible = true;
         ReviewPanel.IsVisible = ProposedOptions.IsVisible = ConfirmCheck.IsVisible = ApplyButton.IsVisible = false;
         ConfirmCheck.IsChecked = false;
     }
 
-    private void UpdateApplyButton() => ApplyButton.IsEnabled = ConfirmCheck.IsChecked == true;
+    private void UpdateApplyButton() => ApplyButton.IsEnabled = ConfirmCheck.IsChecked == true
+        && (!VulkanAssetsPanel.IsVisible || HasVulkanAssetPaths());
 
     private async Task<bool> RunAsync(string pending, Func<Task> action)
     {

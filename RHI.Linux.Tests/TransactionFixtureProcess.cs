@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using RHI.Linux.Profiles;
 using RHI.Linux.Transactions;
 
 namespace RHI.Linux.Tests;
@@ -15,6 +16,11 @@ internal static class TransactionFixtureProcess
     internal static readonly byte[] Payload = Enumerable.Repeat((byte)0xab, 128 * 1024).ToArray();
     internal static FileTransactionPlan Plan(string fixture) =>
         new(Scope(fixture), [new("original.dll", Payload, Hash(Original)), new("proxy.dll", [1, 2, 3])]);
+    internal static PreparedTransactionFile[] VulkanFiles() =>
+        new[] { (WineVulkanRegistration.ManifestName, new byte[] { 1, 2, 3 }), ("vulkan-1.dll", new byte[] { 4, 5, 6 }) }
+            .Select(file => new PreparedTransactionFile(file.Item1, file.Item2.Length, Hash(file.Item2),
+                () => new MemoryStream(file.Item2, writable: false))).ToArray();
+
     internal static byte[] LargePayload()
     {
         var bytes = new byte[12 * 1024 * 1024];
@@ -25,7 +31,7 @@ internal static class TransactionFixtureProcess
     public static int Main(string[] args)
     {
         if (args is not ["transaction-fixture", var supplied, var command, var pause]
-            || command is not ("apply" or "apply-large" or "resume" or "remove")
+            || command is not ("apply" or "apply-large" or "apply-vulkan" or "apply-vulkan-pinned" or "resume" or "remove")
             || !OperatingSystem.IsLinux())
             return 2;
         var fixture = Path.TrimEndingDirectorySeparator(Path.GetFullPath(supplied));
@@ -49,6 +55,9 @@ internal static class TransactionFixtureProcess
             {
                 "apply" => store.Apply(Plan(fixture)),
                 "apply-large" => store.Apply(new(Scope(fixture), [new("original.dll", LargePayload(), Hash(Original))])),
+                "apply-vulkan" => store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true),
+                "apply-vulkan-pinned" => Rdr2VulkanAssets.ApplyVerified(store, Scope(fixture),
+                    Path.Combine(fixture, "reshade.zip"), Path.Combine(fixture, "loader.zip"), Path.Combine(fixture, "addon.bin")),
                 "resume" => store.Resume(Scope(fixture)),
                 _ => store.Remove(Scope(fixture))
             };

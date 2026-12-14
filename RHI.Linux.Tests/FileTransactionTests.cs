@@ -334,6 +334,158 @@ public sealed class FileTransactionTests : IDisposable
         await FinishInChild("apply", TransactionPhase.Installed);
     }
 
+    private const string BaseHive = "WINE REGISTRY Version 2\n\n#arch=win64\n\n"
+        + "[Software\\\\Wine] 7\n#time=0000000000000001\n\"Fixture\"=\"before\"\n\n";
+
+    private const string VulkanKey = "[Software\\\\Khronos\\\\Vulkan\\\\ImplicitLayers]";
+    private const string ForeignVulkanValue = "\"C:\\\\Foreign\\\\Layer.json\"=dword:00000000\n";
+
+    private string Hive => Path.Combine(Scope(fixture).PrefixDirectory!, WineVulkanRegistration.Hive);
+    private string RegistryLine => $"\"{WineVulkanRegistration.NameFor(Scope(fixture).InstallationDirectory)
+        .Replace(@"\", @"\\", StringComparison.Ordinal)}\"=dword:00000000\n";
+
+    private void SeedHive(string content = BaseHive, string z = "/")
+    {
+        string drives = Directory.CreateDirectory(Path.Combine(Scope(fixture).PrefixDirectory!, "dosdevices")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(drives, "z:"), z);
+        File.WriteAllText(Hive, content);
+    }
+
+    [Fact]
+    public void ReapplyDoesNotWriteAndRemovesAnUntouchedCreatedVulkanKeyByteForByte()
+    {
+        SeedHive();
+        var installed = Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true);
+        Assert.Equal(3, installed.Inventory.CompletedSteps);
+        Assert.NotNull(installed.Inventory.WineVulkanRegistryValue);
+        Assert.Contains(RegistryLine, File.ReadAllText(Hive));
+        var mode = File.GetUnixFileMode(Hive);
+        var time = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(Hive, time);
+        Assert.False(Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true).Changed);
+        Assert.Equal(time, File.GetLastWriteTimeUtc(Hive));
+
+        Assert.Equal(TransactionPhase.Removed, Store.Remove(Scope(fixture)).Inventory.Phase);
+        Assert.Equal(BaseHive, File.ReadAllText(Hive));
+        Assert.Equal(mode, File.GetUnixFileMode(Hive));
+        Assert.False(File.Exists(Target(WineVulkanRegistration.ManifestName)));
+        Assert.False(File.Exists(Target("vulkan-1.dll")));
+    }
+
+    [Fact]
+    public void RestorationPreservesOtherWineValuesAndForeignGameFiles()
+    {
+        SeedHive(BaseHive + VulkanKey + " 42\n#time=0000000000000002\n" + ForeignVulkanValue);
+        File.WriteAllBytes(Target("dinput8.dll"), Original);
+        Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true);
+        var edited = File.ReadAllText(Hive).Replace("\"before\"", "\"run by Wine\"")
+            .Replace(" 42\n", " 1800000000\n").Replace("#time=0000000000000002", "#time=0000000000000003");
+        File.WriteAllText(Hive, edited);
+
+        Assert.Equal(TransactionPhase.Removed, Store.Remove(Scope(fixture)).Inventory.Phase);
+        Assert.Equal(edited.Replace(RegistryLine, "", StringComparison.Ordinal), File.ReadAllText(Hive));
+        Assert.Contains(ForeignVulkanValue, File.ReadAllText(Hive));
+        Assert.Equal(Original, File.ReadAllBytes(Target("dinput8.dll")));
+    }
+
+    [Fact]
+    public void RegistryCollisionOrDuplicateSectionRefusesBeforePublishingAnyFiles()
+    {
+        SeedHive(BaseHive + VulkanKey + "\n" + RegistryLine.ToUpperInvariant());
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.False(File.Exists(Target(WineVulkanRegistration.ManifestName)));
+        Assert.Null(Store.PublishedInventory(Scope(fixture)));
+        File.WriteAllText(Hive, BaseHive + VulkanKey + "\n" + VulkanKey + "\n");
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.False(File.Exists(Target(WineVulkanRegistration.ManifestName)));
+        Assert.Null(Store.PublishedInventory(Scope(fixture)));
+    }
+
+    [Fact]
+    public void RefusesWrongArchitectureAndAnEscapedAliasBeforeInstallation()
+    {
+        SeedHive(BaseHive.Replace("#arch=win64", "#arch=win32", StringComparison.Ordinal));
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.Null(Store.PublishedInventory(Scope(fixture)));
+        string escaped = RegistryLine.Replace("\"Z:", "\"\\x005a:", StringComparison.Ordinal);
+        File.WriteAllText(Hive, BaseHive + VulkanKey + "\n" + escaped);
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.Null(Store.PublishedInventory(Scope(fixture)));
+    }
+
+    [Fact]
+    public void ChangedDwordAndSharedPrefixFailClosed()
+    {
+        SeedHive();
+        var game = Scope(fixture);
+        Store.ApplyPrepared(game, VulkanFiles(), registerWineVulkanLayer: true);
+        var other = game with { InstallationDirectory = Directory.CreateDirectory(Path.Combine(fixture, "Other game")).FullName };
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(other, VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.Empty(Directory.GetFiles(other.InstallationDirectory));
+
+        string foreignEdit = File.ReadAllText(Hive).Replace("dword:00000000", "dword:00000001", StringComparison.Ordinal);
+        File.WriteAllText(Hive, foreignEdit);
+        Assert.Throws<TransactionRefusedException>(() => Store.Remove(game));
+        Assert.Equal(TransactionPhase.Installed, Store.PublishedInventory(game)!.Phase);
+        Assert.Equal(foreignEdit, File.ReadAllText(Hive));
+        Assert.True(File.Exists(Target("vulkan-1.dll")));
+    }
+
+    [Fact]
+    public void RegistryTargetAndDriveMappingMustBeSafe()
+    {
+        SeedHive(z: "/tmp");
+        Assert.Throws<TransactionRefusedException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        string mapping = Path.Combine(Scope(fixture).PrefixDirectory!, "dosdevices/z:");
+        File.Delete(mapping);
+        File.CreateSymbolicLink(mapping, "/");
+        string outside = Path.Combine(fixture, "foreign-reg");
+        File.Move(Hive, outside);
+        File.CreateSymbolicLink(Hive, outside);
+        Assert.ThrowsAny<IOException>(() => Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true));
+        Assert.Equal(BaseHive, File.ReadAllText(outside));
+        Assert.False(File.Exists(Target("vulkan-1.dll")));
+    }
+
+    [Theory]
+    [InlineData("RegistryStaged", false)]
+    [InlineData("RegistryChanged", true)]
+    public async Task ResumesVulkanRegistrationAfterForcedTermination(string point, bool registered)
+    {
+        SeedHive();
+        await KillAt("apply-vulkan", point);
+        Assert.True(File.Exists(Target(WineVulkanRegistration.ManifestName)));
+        Assert.Equal(registered, File.ReadAllText(Hive).Contains(RegistryLine, StringComparison.Ordinal));
+        var pending = Store.PublishedInventory(Scope(fixture))!;
+        Assert.Equal(TransactionPhase.Applying, pending.Phase);
+        Assert.True(pending.StepPending);
+
+        await FinishInChild("resume", TransactionPhase.Installed);
+        Assert.Contains(RegistryLine, File.ReadAllText(Hive));
+        await FinishInChild("remove", TransactionPhase.Removed);
+        Assert.Equal(BaseHive, File.ReadAllText(Hive));
+    }
+
+    [Theory]
+    [InlineData("RegistryStaged", false)]
+    [InlineData("RegistryChanged", true)]
+    public async Task ResumesVulkanRemovalWithoutLeavingARegistrationToAbsentBinaries(string point, bool unregistered)
+    {
+        SeedHive();
+        Store.ApplyPrepared(Scope(fixture), VulkanFiles(), registerWineVulkanLayer: true);
+        await KillAt("remove", point);
+        Assert.True(File.Exists(Target(WineVulkanRegistration.ManifestName)));
+        Assert.Equal(!unregistered, File.ReadAllText(Hive).Contains(RegistryLine, StringComparison.Ordinal));
+        var pending = Store.PublishedInventory(Scope(fixture))!;
+        Assert.Equal(TransactionPhase.Restoring, pending.Phase);
+        Assert.True(pending.StepPending);
+
+        await FinishInChild("resume", TransactionPhase.Removed);
+        Assert.Equal(BaseHive, File.ReadAllText(Hive));
+        Assert.False(File.Exists(Target("vulkan-1.dll")));
+        Assert.Empty(Directory.GetFiles(Scope(fixture).PrefixDirectory!, ".rhi-s03-*"));
+    }
+
     private async Task KillAt(string command, string point)
     {
         using var child = Start(command, point);

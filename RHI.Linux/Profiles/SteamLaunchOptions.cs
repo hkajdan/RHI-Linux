@@ -54,6 +54,36 @@ internal static partial class SteamLaunchOptions
         return new(SteamOptionStatus.ManualReview, current, null);
     }
 
+    internal static SteamOptionChange ProposeRdr2Vulkan(string? current)
+    {
+        const string required = Rdr2VulkanAssets.ActivationVariable + "=1 RESHADE_DISABLE_GRAPHICS_HOOK=1 WINEDLLOVERRIDES=\"vulkan-1=n\"";
+        if (current is null)
+            return new(SteamOptionStatus.NeedsCurrentOptions, null, null);
+        var trimmed = current.Trim();
+        if (current.Length > 4096 || current.Any(c => char.IsControl(c) && c != '\t'))
+            return new(SteamOptionStatus.ManualReview, current, null);
+        bool hasPrefix = trimmed.StartsWith(required + " ", StringComparison.Ordinal)
+            || trimmed.StartsWith(required + "\t", StringComparison.Ordinal);
+        string rest = hasPrefix ? trimmed[required.Length..].TrimStart() : trimmed;
+        var tokens = rest.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Any(token => token.StartsWith("RHI_VULKAN_", StringComparison.OrdinalIgnoreCase)
+            || token.StartsWith("RESHADE_", StringComparison.OrdinalIgnoreCase)
+            || token.StartsWith("VK_", StringComparison.OrdinalIgnoreCase)
+            || token.StartsWith("DISABLE_VK_LAYER_", StringComparison.OrdinalIgnoreCase)
+            || token.Contains("WINEDLLOVERRIDES", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("-dx12", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("-d3d12", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("-online", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("-reddeadonline", StringComparison.OrdinalIgnoreCase)))
+            return new(SteamOptionStatus.ManualReview, current, null);
+        if (SimpleCommand().IsMatch(rest))
+            return hasPrefix ? new(SteamOptionStatus.AlreadyConfigured, current, current)
+                : new(SteamOptionStatus.Proposed, current, required + " " + current);
+        if (!hasPrefix && (rest.Length == 0 || rest.StartsWith('-') && SimpleArguments().IsMatch(rest)))
+            return new(SteamOptionStatus.Proposed, current, $"{required} {Command}" + (rest.Length == 0 ? "" : " " + current));
+        return new(SteamOptionStatus.ManualReview, current, null);
+    }
+
     [GeneratedRegex(@"^(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9._:/,+-]+[ \t]+)*%command%(?:[ \t]+[A-Za-z0-9._:/,+=-]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex SimpleCommand();
 

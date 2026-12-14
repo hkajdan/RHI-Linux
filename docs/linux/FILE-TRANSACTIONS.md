@@ -21,6 +21,14 @@
 
 L'update de ce lot ne change pas l'ensemble des noms cibles. Les images actives de départ d'un update sont comptées en plus dans l'état transitoire, avec une borne totale de 768 Mio ; l'état installé reste borné à 384 Mio. Les fichiers d'un autre jeu ne sont pas affectés par le retrait, même quand les blobs privés sont dédupliqués.
 
+## Inscription Vulkan dans un préfixe Wine (S08, interne)
+
+Une transaction Vulkan ajoute une étape dans le même journal : elle écrit d'abord les fichiers du jeu et inscrit ensuite **une valeur DWORD** dans `system.reg`, à la clé Windows `HKLM\Software\Khronos\Vulkan\ImplicitLayers`. La valeur est le chemin Wine du nouveau manifeste `RHI-ReShade64.json`, qui requiert l'activation explicite du processus. Le retrait fait l'inverse : désinscrire la couche avant de retirer les DLL. La reprise utilise les verrous et le même journal pour les deux répertoires ; elle ne confond pas une valeur modifiée ou préexistante avec une valeur possédée. Une seconde inscription RHI dans le même préfixe est refusée.
+
+Le moteur ne restaure **pas** une ancienne copie complète de `system.reg`. Il vérifie et édite seulement cette valeur d'une ruche hors ligne Wine v2 x64 ; il conserve une écriture étrangère faite pendant le jeu et peut restaurer les octets d'origine si la clé créée n'a pas été modifiée. La publication du fichier reste atomique et conditionnée à son empreinte courante. Une reprise avec un fichier de staging qui n'est plus conforme s'arrête et conserve le journal. Préfixes et installation distincts, mappage `Z:\ → /` vérifié pour l'inscription, liens et formats ambigus refusés. Aucun changement de canal Vulkan en place : retirer avant de réinstaller.
+
+Cette voie est encore interne et validée sur fixtures. Le verrou RHI n'arrête **ni Wine ni Steam** et ne remplace pas un contrôle préalable du profil et de la bibliothèque. Elle ne modifie ni les options de lancement ni les couches Vulkan de l'hôte.
+
 ## Limites testées et non testées
 
 - Linux x64, procfs et système de fichiers acceptant `O_TMPFILE`, les liens et la synchronisation des répertoires. Validé sur Btrfs et tmpfs avec des fixtures ; les coupures d'alimentation et les autres systèmes de fichiers ne sont pas testés.

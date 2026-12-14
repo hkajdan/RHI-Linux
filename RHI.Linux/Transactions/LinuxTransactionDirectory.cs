@@ -157,9 +157,9 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         catch { readable.Dispose(); throw; }
     }
 
-    public FileImage? Read(string name, int maximumBytes)
+    public FileImage? Read(string name, int maximumBytes, bool gameTarget = false)
     {
-        using var stream = OpenReadable(name, maximumBytes, false, out int mode, out int length);
+        using var stream = OpenReadable(name, maximumBytes, gameTarget, out int mode, out int length);
         if (stream is null)
             return null;
         byte[] bytes = new byte[length];
@@ -262,6 +262,14 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         }
     }
 
+    internal void RequireDefaultWineZDrive()
+    {
+        using var drives = OpenFd(Fd(handle), "dosdevices", DirectoryFlag | NoFollow | CloseOnExec);
+        byte[] destination = new byte[2];
+        if (readlinkat(Fd(drives), "z:", destination, (nuint)destination.Length) != 1 || destination[0] != (byte)'/')
+            throw new TransactionRefusedException("The selected Proton prefix does not map Z: to /.");
+    }
+
     public void SyncChanges() => Sync(handle);
 
     private void Replace(string stage, string name)
@@ -327,6 +335,7 @@ internal sealed class LinuxTransactionDirectory : IDisposable
     [DllImport(Libc, SetLastError = true)] private static extern int fchmod(int fd, uint mode);
     [DllImport(Libc, SetLastError = true)] private static extern long flistxattr(int fd, IntPtr list, UIntPtr size);
     [DllImport(Libc, SetLastError = true)] private static extern int fsync(int fd);
+    [DllImport(Libc, SetLastError = true)] private static extern nint readlinkat(int fd, string name, [Out] byte[] buffer, nuint size);
     [DllImport(Libc, SetLastError = true)] private static extern int unlinkat(int fd, string name, int flags);
     [DllImport(Libc, SetLastError = true)] private static extern int linkat(int oldDir, string oldPath, int newDir, string newPath, int flags);
     [DllImport(Libc, SetLastError = true)] private static extern int renameat(int oldDir, string oldPath, int newDir, string newPath);

@@ -58,7 +58,12 @@ public static class SteamDiscovery
             string identity = path;
             if (host == SteamHostAccess.Readable)
             {
-                try { identity = new DirectoryInfo(path).ResolveLinkTarget(true)?.FullName ?? path; }
+                try
+                {
+                    var target = new DirectoryInfo(path).ResolveLinkTarget(true)?.FullName;
+                    if (target is not null)
+                        identity = Path.TrimEndingDirectorySeparator(target);
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
             if (!seen.Add((kind, identity)))

@@ -303,6 +303,24 @@
                     </WrapPanel>
                     <Button x:Name="ConfigPreviewButton" Classes="chrome" Content="Review settings" IsEnabled="False" />
                   </StackPanel>
+                  <StackPanel x:Name="VulkanAssetsPanel" Spacing="6" IsVisible="False">
+                    <TextBlock Text="Pinned files from the RDR2/Vulkan guide" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <Grid ColumnDefinitions="108,*,Auto" ColumnSpacing="6">
+                      <TextBlock Text="ReShade ZIP" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="1" x:Name="VulkanReShadeZip" AutomationProperties.Name="ReShade nightly ZIP" />
+                      <Button Grid.Column="2" x:Name="PickVulkanReShade" Classes="chrome" Content="Browse" AutomationProperties.Name="Browse for ReShade nightly ZIP" />
+                    </Grid>
+                    <Grid ColumnDefinitions="108,*,Auto" ColumnSpacing="6">
+                      <TextBlock Text="LunarG ZIP" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="1" x:Name="VulkanLoaderZip" AutomationProperties.Name="LunarG runtime ZIP" />
+                      <Button Grid.Column="2" x:Name="PickVulkanLoader" Classes="chrome" Content="Browse" AutomationProperties.Name="Browse for LunarG runtime ZIP" />
+                    </Grid>
+                    <Grid ColumnDefinitions="108,*,Auto" ColumnSpacing="6">
+                      <TextBlock Text="RenoDX add-on" VerticalAlignment="Center" />
+                      <TextBox Grid.Column="1" x:Name="VulkanRenoDx" AutomationProperties.Name="RenoDX add-on" />
+                      <Button Grid.Column="2" x:Name="PickVulkanRenoDx" Classes="chrome" Content="Browse" AutomationProperties.Name="Browse for RenoDX add-on" />
+                    </Grid>
+                  </StackPanel>
                   <SelectableTextBlock x:Name="ConfigPreviewText" TextWrapping="Wrap" IsVisible="False" />
                   <TextBox x:Name="ProposedOptions" IsVisible="False" IsReadOnly="True" TextWrapping="Wrap"
                            AutomationProperties.Name="Proposed Steam launch options" />

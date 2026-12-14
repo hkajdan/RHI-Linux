@@ -22,6 +22,7 @@ Statuts : **partagé** = même implémentation ; **adapté et validé** = adapta
 | Canaux ReShade, import de shaders/add-ons et édition d'un INI existant | non testé | Non portés. |
 | Découverte Steam Flatpak et diagnostic de volume | adapté et validé | Fixtures natives/Flatpak, accès hôte et sandbox séparés (réponses simulées) ; client Steam Flatpak réel **non testé**. |
 | Deck Desktop Mode / Game Mode | non testé | Aucun Deck utilisé. |
-| Heroic/Lutris, OptiScaler, Luma, DXVK, Vulkan, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
+| RDR2/Vulkan : parcours expérimental | adapté et validé | Revue et transaction en CLI et bureau sur fixtures ; chargement de la sonde et retrait sous Proton 11.0-3 et GE-Proton 11-18. Jeu réel, coexistence ASI et HDR non testés. |
+| Heroic/Lutris, OptiScaler, Luma, DXVK, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
 | HDR de bout en bout | non testé | Le chargement et les événements de remplacement ne prouvent pas le signal. |
 | WinUI sous Linux, Xbox/Game Pass local, NVAPI/DRS Windows, jeux Linux natifs | non applicable | Hors périmètre ; WinUI reste validé sur Windows. |

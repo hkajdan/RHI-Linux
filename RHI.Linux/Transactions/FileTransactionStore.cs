@@ -22,12 +22,14 @@ public sealed record TransactionInventory(string Id, TransactionPhase Phase, int
     IReadOnlyList<TransactionOwnership> Files)
 {
     public TransactionProfile? Profile { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WineVulkanRegistryValue { get; init; }
 }
 public sealed record TransactionResult(bool Changed, TransactionInventory Inventory);
 public class TransactionRefusedException(string message) : IOException(message);
 public sealed class TransactionBusyException(string message) : TransactionRefusedException(message);
 
-internal enum TransactionCheckpoint { Locked, JournalStaged, CopyUnderway, Staged, TargetChanged }
+internal enum TransactionCheckpoint { Locked, JournalStaged, CopyUnderway, Staged, TargetChanged, RegistryStaged, RegistryChanged }
 
 /// <summary>Journaled transactions over verified local content. Does not resolve Steam paths or choose mods.</summary>
 public sealed class FileTransactionStore
@@ -63,7 +65,11 @@ public sealed class FileTransactionStore
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StoredImage? UpdateFrom = null);
     private sealed record Journal(int Format, string Id, string Installation, string? Prefix, TransactionPhase Phase,
         int Progress, bool Pending, Entry[] Files,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransactionProfile? Profile = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransactionProfile? Profile = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WineVulkanRegistration? Registration = null)
+    {
+        [JsonIgnore] public int StepCount => Files.Length + (Registration is null ? 0 : 1);
+    }
 
     public FileTransactionStore(string? stateDirectory = null) : this(stateDirectory, null) { }
 
@@ -88,18 +94,40 @@ public sealed class FileTransactionStore
     }
 
     internal TransactionResult ApplyPrepared(TransactionScope scope, IReadOnlyList<PreparedTransactionFile> files,
-        TransactionProfile? profile = null)
+        TransactionProfile? profile = null, bool registerWineVulkanLayer = false)
     {
         var requested = NormalizePlan(files);
-        return Locked(scope, (game, state, key, prefix) =>
+        string? valueName = null;
+        if (registerWineVulkanLayer)
+        {
+            var gamePath = FullPath(scope.InstallationDirectory);
+            if (scope.PrefixDirectory is null || Overlaps(gamePath, FullPath(scope.PrefixDirectory))
+                || !requested.Any(file => file.Name == WineVulkanRegistration.ManifestName && file.ExpectedSha256 is null))
+                throw new TransactionRefusedException("A Vulkan registration requires a separate prefix and a new RHI layer manifest.");
+            valueName = WineVulkanRegistration.NameFor(gamePath);
+        }
+        return Locked(scope, (game, proton, state, key, prefix) =>
         {
             var current = Load(state, key, prefix);
             if (current is { Phase: not TransactionPhase.Removed })
             {
                 if (current.Phase is TransactionPhase.Restoring or TransactionPhase.Updating || current.Profile != profile
-                    || !SamePlan(current.Files, requested))
+                    || current.Registration?.ValueName != valueName || !SamePlan(current.Files, requested))
                     throw new TransactionRefusedException("Another plan already owns this installation; resume or remove it first.");
-                return Advance(game, state, key, current);
+                return Advance(game, proton, state, key, current);
+            }
+
+            WineVulkanRegistration? registration = null;
+            if (valueName is not null)
+            {
+                if (prefix == key)
+                    throw new TransactionRefusedException("The selected prefix and installation refer to the same directory.");
+                proton!.RequireDefaultWineZDrive();
+                proton.RequireFileOwnershipCompatible();
+                var hive = WineVulkanRegistration.Inspect(WineVulkanRegistration.ReadHive(proton), valueName);
+                if (hive.IsRegistered)
+                    throw new TransactionRefusedException("The selected Vulkan registry value already exists and is not owned by RHI.");
+                registration = new(valueName, CreatedSection: hive.Section < 0);
             }
 
             var entries = new List<Entry>();
@@ -126,9 +154,9 @@ public sealed class FileTransactionStore
                 PersistBlob(state, entry.After, requested[i].Open);
             }
             var journal = new Journal(Version, Guid.NewGuid().ToString("N"), key, prefix,
-                TransactionPhase.Applying, 0, false, entries.ToArray(), profile);
+                TransactionPhase.Applying, 0, false, entries.ToArray(), profile, registration);
             Save(state, key, journal);
-            return Advance(game, state, key, journal);
+            return Advance(game, proton, state, key, journal);
         });
     }
 
@@ -136,15 +164,17 @@ public sealed class FileTransactionStore
         IReadOnlyList<PreparedTransactionFile> files, TransactionProfile profile)
     {
         var requested = NormalizePlan(files);
-        return Locked(scope, (game, state, key, prefix) =>
+        return Locked(scope, (game, proton, state, key, prefix) =>
         {
             var current = RequiredJournal(state, key, prefix);
+            if (current.Registration is not null)
+                throw new TransactionRefusedException("Updating a Vulkan registration in place is not supported; restore it first.");
             if (current.Id != expectedId || current.Phase != TransactionPhase.Installed || current.Format != Version
                 || current.Profile is { } owner && owner.AppId != profile.AppId
                 || !current.Files.Select(file => file.Name).SequenceEqual(requested.Select(file => file.Name))
                 || requested.Any(file => file.ExpectedSha256 is not null))
                 throw new TransactionRefusedException("An update requires the same installed transaction and exact target names.");
-            CheckAll(game, current);
+            CheckAll(game, proton, current);
             RequireBlobs(state, current, restoring: true);
             if (current.Profile == profile && current.Files.Zip(requested).All(pair =>
                 pair.First.After.Sha256 == pair.Second.Sha256 && pair.First.After.Fingerprint.Length == pair.Second.Length))
@@ -161,19 +191,19 @@ public sealed class FileTransactionStore
             var next = current with { Id = Guid.NewGuid().ToString("N"), Profile = profile,
                 Phase = TransactionPhase.Updating, Progress = 0, Pending = false, Files = entries };
             Save(state, key, next);
-            return Advance(game, state, key, next);
+            return Advance(game, proton, state, key, next);
         });
     }
 
-    public TransactionResult Resume(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, state, key, prefix) =>
+    public TransactionResult Resume(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, proton, state, key, prefix) =>
     {
         var journal = RequiredJournal(state, key, prefix);
         if (expectedId is not null && expectedId != journal.Id)
             throw new TransactionRefusedException("The selected transaction changed before resume.");
-        return Advance(game, state, key, journal);
+        return Advance(game, proton, state, key, journal);
     });
 
-    public TransactionResult Remove(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, state, key, prefix) =>
+    public TransactionResult Remove(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, proton, state, key, prefix) =>
     {
         var journal = RequiredJournal(state, key, prefix);
         if (expectedId is not null && expectedId != journal.Id)
@@ -181,34 +211,36 @@ public sealed class FileTransactionStore
         if (journal.Phase is TransactionPhase.Applying or TransactionPhase.Updating)
             throw new TransactionRefusedException("Application or update is interrupted; resume it before removal.");
         if (journal.Phase != TransactionPhase.Installed)
-            return Advance(game, state, key, journal);
+            return Advance(game, proton, state, key, journal);
 
-        CheckAll(game, journal);
+        CheckAll(game, proton, journal);
         RequireBlobs(state, journal, restoring: true);
         journal = journal with { Phase = TransactionPhase.Restoring, Progress = 0 };
         Save(state, key, journal);
-        return Advance(game, state, key, journal);
+        return Advance(game, proton, state, key, journal);
     });
 
     public TransactionInventory VerifyInstalled(TransactionScope scope) =>
         WithVerifiedInstallation(scope, (_, inventory) => inventory);
 
     internal T WithVerifiedInstallation<T>(TransactionScope scope, Func<LinuxTransactionDirectory, TransactionInventory, T> action) =>
-        Locked(scope, (game, state, key, prefix) =>
+        Locked(scope, (game, proton, state, key, prefix) =>
         {
             var journal = RequiredJournal(state, key, prefix);
             if (journal.Phase != TransactionPhase.Installed)
                 throw new TransactionRefusedException("This installation has no completed transaction.");
-            CheckAll(game, journal);
+            CheckAll(game, proton, journal);
+            if (journal.Registration is not null)
+                proton!.RequireDefaultWineZDrive();
             return action(game, ToInventory(journal));
         });
 
-    public TransactionInventory? Inventory(TransactionScope scope) => Locked(scope, (_, state, key, prefix) =>
+    public TransactionInventory? Inventory(TransactionScope scope) => Locked(scope, (_, _, state, key, prefix) =>
         Load(state, key, prefix) is { } journal ? ToInventory(journal) : null);
 
     // Inspect an atomically published journal only. Real actions revalidate under the existing locks.
     public TransactionInventory? PublishedInventory(TransactionScope scope) =>
-        WithScope<TransactionInventory?>(scope, (_, key, prefix, roots) =>
+        WithScope<TransactionInventory?>(scope, (_, _, key, prefix, roots) =>
         {
             LinuxTransactionDirectory state;
             try { state = LinuxTransactionDirectory.Open(stateDirectory, forbidden: roots); }
@@ -222,17 +254,25 @@ public sealed class FileTransactionStore
             }
         });
 
-    private TransactionResult Advance(LinuxTransactionDirectory game, LinuxTransactionDirectory state, string key, Journal journal)
+    private TransactionResult Advance(LinuxTransactionDirectory game, LinuxTransactionDirectory? proton,
+        LinuxTransactionDirectory state, string key, Journal journal)
     {
-        CheckAll(game, journal);
+        CheckAll(game, proton, journal);
+        if (journal.Registration is not null && journal.Phase is TransactionPhase.Applying or TransactionPhase.Installed)
+            proton!.RequireDefaultWineZDrive();
         if (journal.Phase is TransactionPhase.Installed or TransactionPhase.Removed)
             return new(false, ToInventory(journal));
 
         bool restoring = journal.Phase == TransactionPhase.Restoring;
         RequireBlobs(state, journal, restoring);
-        while (journal.Progress < journal.Files.Length)
+        while (journal.Progress < journal.StepCount)
         {
-            int position = restoring ? journal.Files.Length - 1 - journal.Progress : journal.Progress;
+            int position = restoring ? journal.StepCount - 1 - journal.Progress : journal.Progress;
+            if (position == journal.Files.Length)
+            {
+                journal = AdvanceRegistration(proton!, state, key, journal, !restoring);
+                continue;
+            }
             var file = journal.Files[position];
             var from = restoring ? file.After : file.UpdateFrom ?? file.Before;
             var to = restoring ? file.Before : file.After;
@@ -267,7 +307,7 @@ public sealed class FileTransactionStore
             journal = journal with { Pending = false, Progress = journal.Progress + 1 };
             Save(state, key, journal);
         }
-        CheckAll(game, journal);
+        CheckAll(game, proton, journal);
         journal = journal with { Phase = restoring ? TransactionPhase.Removed : TransactionPhase.Installed,
             Files = journal.Phase == TransactionPhase.Updating
                 ? journal.Files.Select(file => file with { UpdateFrom = null }).ToArray() : journal.Files };
@@ -275,13 +315,56 @@ public sealed class FileTransactionStore
         return new(true, ToInventory(journal));
     }
 
-    private static void CheckAll(LinuxTransactionDirectory game, Journal journal)
+    private Journal AdvanceRegistration(LinuxTransactionDirectory prefix, LinuxTransactionDirectory state, string key,
+        Journal journal, bool register)
+    {
+        var registration = journal.Registration!;
+        prefix.RequireFileOwnershipCompatible();
+        var current = WineVulkanRegistration.ReadHive(prefix);
+        var observed = WineVulkanRegistration.Inspect(current, registration.ValueName);
+        string stage = $"{StagePrefix}{journal.Id}-vulkan-{(register ? "apply" : "restore")}";
+        if (!journal.Pending)
+        {
+            if (observed.IsRegistered == register || prefix.Fingerprint(stage, WineVulkanRegistration.MaxHiveBytes) is not null)
+                throw Conflict(WineVulkanRegistration.Hive);
+            journal = journal with { Pending = true };
+            Save(state, key, journal);
+        }
+        if (observed.IsRegistered != register)
+        {
+            var changed = registration.Change(current, observed, register);
+            prefix.Set(WineVulkanRegistration.Hive, current.Fingerprint, changed.Fingerprint,
+                () => new MemoryStream(changed.Bytes, writable: false), stage, WineVulkanRegistration.MaxHiveBytes,
+                gameTarget: true, afterStaging: () => checkpoint?.Invoke(TransactionCheckpoint.RegistryStaged, journal.Phase));
+            checkpoint?.Invoke(TransactionCheckpoint.RegistryChanged, journal.Phase);
+        }
+        else
+        {
+            if (prefix.Fingerprint(stage, WineVulkanRegistration.MaxHiveBytes) is not null)
+                throw Conflict(WineVulkanRegistration.Hive);
+            prefix.SyncChanges();
+        }
+        journal = journal with { Pending = false, Progress = journal.Progress + 1 };
+        Save(state, key, journal);
+        return journal;
+    }
+
+    private static void CheckAll(LinuxTransactionDirectory game, LinuxTransactionDirectory? prefix, Journal journal)
     {
         bool restoring = journal.Phase is TransactionPhase.Restoring or TransactionPhase.Removed;
+        if (journal.Registration is { } registration)
+        {
+            int step = restoring ? 0 : journal.Files.Length;
+            bool expected = (step < journal.Progress) != restoring;
+            var hive = WineVulkanRegistration.Inspect(WineVulkanRegistration.ReadHive(prefix!), registration.ValueName);
+            if (hive.IsRegistered != expected && !(step == journal.Progress && journal.Pending)
+                || !restoring && !hive.IsRegistered && (hive.Section < 0) != registration.CreatedSection)
+                throw Conflict(WineVulkanRegistration.Hive);
+        }
         for (int position = 0; position < journal.Files.Length; position++)
         {
             var file = journal.Files[position];
-            int step = restoring ? journal.Files.Length - 1 - position : position;
+            int step = restoring ? journal.StepCount - 1 - position : position;
             var from = restoring ? file.After : file.UpdateFrom ?? file.Before;
             var to = restoring ? file.Before : file.After;
             var observed = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
@@ -295,7 +378,7 @@ public sealed class FileTransactionStore
         new($"'{name}' was modified outside the transaction; the journal and backups have been retained.");
 
     private T WithScope<T>(TransactionScope scope,
-        Func<LinuxTransactionDirectory, string, string?, IReadOnlySet<string>, T> action)
+        Func<LinuxTransactionDirectory, LinuxTransactionDirectory?, string, string?, IReadOnlySet<string>, T> action)
     {
         string gamePath = FullPath(scope.InstallationDirectory);
         string? prefixPath = scope.PrefixDirectory is null ? null : FullPath(scope.PrefixDirectory);
@@ -311,11 +394,12 @@ public sealed class FileTransactionStore
         var roots = new HashSet<string>(StringComparer.Ordinal) { key };
         if (prefixKey is not null)
             roots.Add(prefixKey);
-        return action(game, key, prefixKey, roots);
+        return action(game, prefix, key, prefixKey, roots);
     }
 
-    private T Locked<T>(TransactionScope scope, Func<LinuxTransactionDirectory, LinuxTransactionDirectory, string, string?, T> action) =>
-        WithScope(scope, (game, key, prefixKey, roots) =>
+    private T Locked<T>(TransactionScope scope,
+        Func<LinuxTransactionDirectory, LinuxTransactionDirectory?, LinuxTransactionDirectory, string, string?, T> action) =>
+        WithScope(scope, (game, proton, key, prefixKey, roots) =>
     {
         using var state = LinuxTransactionDirectory.Open(stateDirectory, create: true, forbidden: roots);
         state.RequirePrivateState();
@@ -326,7 +410,7 @@ public sealed class FileTransactionStore
             foreach (string root in roots.Order(StringComparer.Ordinal))
                 locks.Add(state.Lock($"lock-{HashKey(root)}"));
             checkpoint?.Invoke(TransactionCheckpoint.Locked, TransactionPhase.Applying);
-            return action(game, state, key, prefixKey);
+            return action(game, proton, state, key, prefixKey);
         }
         finally
         {
@@ -370,7 +454,8 @@ public sealed class FileTransactionStore
     {
         if (old.Phase == TransactionPhase.Removed)
             return next.Phase == TransactionPhase.Applying && next.Progress == 0 && !next.Pending && old.Id != next.Id;
-        if (old.Format != next.Format || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
+        if (old.Format != next.Format || old.Registration != next.Registration
+            || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
             e.First.Name != e.Second.Name || e.First.Before?.Fingerprint != e.Second.Before?.Fingerprint))
             return false;
         if (old.Phase == TransactionPhase.Installed && next.Phase == TransactionPhase.Updating)
@@ -387,7 +472,7 @@ public sealed class FileTransactionStore
         {
             (TransactionPhase.Installed, TransactionPhase.Restoring) => next.Progress == 0 && !next.Pending,
             (TransactionPhase.Applying or TransactionPhase.Updating, TransactionPhase.Installed) or
-            (TransactionPhase.Restoring, TransactionPhase.Removed) => old.Progress == old.Files.Length,
+            (TransactionPhase.Restoring, TransactionPhase.Removed) => old.Progress == old.StepCount,
             _ when old.Phase == next.Phase && old.Phase is TransactionPhase.Applying or TransactionPhase.Restoring or TransactionPhase.Updating =>
                 old.Pending != next.Pending && next.Progress == old.Progress + (old.Pending ? 1 : 0),
             _ => false
@@ -401,9 +486,13 @@ public sealed class FileTransactionStore
         catch (JsonException) { throw new TransactionRefusedException("The transaction journal is invalid; backups have been retained."); }
         if (journal is null || journal.Format is not (LegacyVersion or Version) || !Guid.TryParseExact(journal.Id, "N", out _)
             || journal.Installation != key || journal.Prefix != prefix || !Enum.IsDefined(journal.Phase)
-            || journal.Files is not { Length: > 0 and <= MaxFiles } || journal.Progress < 0 || journal.Progress > journal.Files.Length
-            || journal.Pending && journal.Progress == journal.Files.Length
-            || journal.Phase is TransactionPhase.Installed or TransactionPhase.Removed && journal.Progress != journal.Files.Length
+            || journal.Files is not { Length: > 0 and <= MaxFiles } || journal.Progress < 0 || journal.Progress > journal.StepCount
+            || journal.Pending && journal.Progress == journal.StepCount
+            || journal.Phase is TransactionPhase.Installed or TransactionPhase.Removed && journal.Progress != journal.StepCount
+            || journal.Registration is { } registration && (journal.Format != Version || journal.Prefix is null
+                || journal.Prefix == journal.Installation || journal.Phase == TransactionPhase.Updating
+                || !WineVulkanRegistration.IsValidName(registration.ValueName)
+                || !journal.Files.Any(file => file is { Name: WineVulkanRegistration.ManifestName, Before: null }))
             || journal.Phase == TransactionPhase.Updating && (journal.Format != Version || journal.Profile is null)
             || journal.Profile is { } profile && (journal.Format != Version || profile.AppId == 0
                 || profile.ReShadeVersion is not { Length: > 0 and <= 80 } || !IsSha(profile.InstallerSha256)))
@@ -508,7 +597,7 @@ public sealed class FileTransactionStore
 
     private static TransactionInventory ToInventory(Journal journal) => new(journal.Id, journal.Phase, journal.Progress,
         journal.Pending, journal.Files.Select(file => new TransactionOwnership(file.Name, file.Before?.Sha256, file.After.Sha256)).ToArray())
-        { Profile = journal.Profile };
+        { Profile = journal.Profile, WineVulkanRegistryValue = journal.Registration?.ValueName };
 
     private static string FullPath(string path) => Path.IsPathFullyQualified(path)
         ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))

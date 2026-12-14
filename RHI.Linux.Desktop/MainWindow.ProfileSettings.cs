@@ -14,7 +14,11 @@ public sealed partial class MainWindow
 
     private void InitializeProfileSettings()
     {
-        ConfigureButton.Click += (_, _) => OpenConfiguration();
+        ConfigureButton.Click += (_, _) =>
+        {
+            if (Selection is { } row && IsRdr2(row.Game.AppId)) ReviewVulkanSettings();
+            else OpenConfiguration();
+        };
         ConfigPreviewButton.Click += async (_, _) => await ReviewConfigurationAsync();
         ConfigPreset.TextChanged += (_, _) => InvalidateConfigurationReview();
         ConfigFps.SelectionChanged += (_, _) => InvalidateConfigurationReview();
@@ -27,11 +31,12 @@ public sealed partial class MainWindow
     private void SyncProfileActions()
     {
         bool installed = inventory?.Phase == TransactionPhase.Installed;
-        ConfigureButton.IsVisible = UpdateProfileButton.IsVisible = installed;
+        ConfigureButton.IsVisible = installed;
+        UpdateProfileButton.IsVisible = installed && Selection is { } row && !IsRdr2(row.Game.AppId);
         ResumeProfileButton.IsVisible = inventory?.Phase is TransactionPhase.Applying or TransactionPhase.Updating;
         PlanButton.IsVisible = inventory is null || inventory.Phase == TransactionPhase.Removed;
         UpdateAllButton.IsEnabled = Source is { } source && transactions.Any(item =>
-            item.Key.Root == source.Root && item.Value.Phase != TransactionPhase.Removed);
+            item.Key.Root == source.Root && !IsRdr2(item.Key.AppId) && item.Value.Phase != TransactionPhase.Removed);
     }
 
     private void OpenConfiguration()
@@ -112,7 +117,8 @@ public sealed partial class MainWindow
                 {
                     await RequireFlatpakAccessAsync(source, row.Game.AppId);
                     return resume
-                        ? profiles.Resume(source.Root, row.Game.AppId, confirmedOffline: true, reviewedTransactionId: current.Id)
+                        ? IsRdr2(row.Game.AppId) ? rdr2.Resume(source.Root, confirmedOffline: true, reviewedId: current.Id)
+                            : profiles.Resume(source.Root, row.Game.AppId, confirmedOffline: true, reviewedTransactionId: current.Id)
                         : await profiles.UpdateAsync(source.Root, row.Game.AppId, confirmedOffline: true, reviewedTransactionId: current.Id);
                 });
                 inventory = result.Inventory;

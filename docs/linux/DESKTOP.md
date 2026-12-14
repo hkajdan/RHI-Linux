@@ -52,4 +52,6 @@ Ce parcours couvre les fonctions S07 actuellement portées. Il ne teste pas le p
 
 Les trois dispositions réutilisent le même éditeur de profil. Les collections, les réglages de composants non portés, l'édition des illustrations et les autres fonctions WinUI hors périmètre ne sont pas simulées.
 
+Le [parcours expérimental RDR2/Vulkan](RDR2-VULKAN.md#parcours-expérimental-dans-le-bureau) réutilise ce panneau, mais exige trois artefacts locaux épinglés et refuse les proxys ou ASI dont la coexistence n'a pas été validée.
+
 Le [statut de validation](ROADMAP.md#passation) distingue NixOS, Linux non-NixOS, Steam Flatpak et Steam Deck (Desktop Mode / Game Mode).

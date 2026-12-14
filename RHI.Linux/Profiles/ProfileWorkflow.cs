@@ -313,7 +313,7 @@ public sealed class ProfileWorkflow
         var occupied = names.Where(targets.Contains).Order(StringComparer.Ordinal).ToArray();
         var collisions = names.Where(name => !targets.Contains(name) && (OtherProxyNames.Contains(name)
             || Path.GetExtension(name) is { } ext && IsAddon(ext))).Order(StringComparer.Ordinal).ToArray();
-        if (!restoring && root.Names().Concat(names).Any(AntiCheatMarkers.Contains))
+        if (!restoring && root.Names().Concat(names).Any(IsAntiCheatMarker))
             throw new TransactionRefusedException("Anti-cheat files were found; this offline profile must not be used.");
         bool hasConfig = names.Any(ProfileConfiguration.IsReShadeConfig);
         var options = SteamLaunchOptions.Propose(profile.Proxy, currentOptions, profile.RequiredGameArgument);
@@ -343,7 +343,9 @@ public sealed class ProfileWorkflow
         || extension.Equals(".addon32", StringComparison.OrdinalIgnoreCase)
         || extension.Equals(".addon64", StringComparison.OrdinalIgnoreCase);
 
-    private static void ConfirmOffline(bool confirmed)
+    internal static bool IsAntiCheatMarker(string name) => AntiCheatMarkers.Contains(name);
+
+    internal static void ConfirmOffline(bool confirmed)
     {
         if (!confirmed)
             throw new TransactionRefusedException("Confirm single-player use without active anti-cheat before operating on a profile.");

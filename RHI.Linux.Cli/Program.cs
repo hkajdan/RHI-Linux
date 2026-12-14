@@ -48,6 +48,20 @@ try
         return 0;
     }
 
+    if (args is ["profile", "verify-vulkan-assets", "--reshade-zip", var reshadeZip,
+            "--loader-zip", var loaderZip, "--renodx-addon", var addonFile, "--json"]
+        && HasValue(reshadeZip) && HasValue(loaderZip) && HasValue(addonFile))
+    {
+        Console.WriteLine(JsonSerializer.Serialize(RHI.Linux.Profiles.Rdr2VulkanAssets.Verify(reshadeZip, loaderZip, addonFile), json));
+        return 0;
+    }
+
+    if (VulkanProfileCommand.Parse(args) is { } vulkan)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(await vulkan.ExecuteAsync(), json));
+        return 0;
+    }
+
     if (ProfileCommand.Parse(args) is { } profile)
     {
         var result = await profile.ExecuteAsync();
@@ -80,6 +94,7 @@ Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --json");
 Console.Error.WriteLine("            [--catalog <file>] [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
 Console.Error.WriteLine("       catalog verify --lock <file> --json");
 ProfileCommand.PrintUsage();
+VulkanProfileCommand.PrintUsage();
 return 2;
 
 static bool HasValue(string? value) => !string.IsNullOrWhiteSpace(value)

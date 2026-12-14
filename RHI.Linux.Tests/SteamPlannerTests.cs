@@ -1,3 +1,7 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using RHI.Shared.Tests;
 using Xunit;
 
@@ -58,6 +62,49 @@ public sealed class SteamPlannerTests : IDisposable
         Assert.Equal(new[] { "choose-library" }, plan.Refusals);
         Assert.Equal(2, plan.Installations.Count);
         Assert.Empty(SteamPlanner.Plan(request with { Library = External }).Refusals);
+    }
+
+    [Theory]
+    [InlineData(null, false, typeof(HttpRequestException))]
+    [InlineData("{", false, typeof(JsonException))]
+    [InlineData("""{"version":2,"requiredFields":["futureRequired"],"futureRequired":true}""", false, typeof(FormatException))]
+    [InlineData("""{"version":2}""", true, typeof(InvalidDataException))]
+    public async Task FailedCandidateVerificationLeavesBundledPlanAndGameUntouched(
+        string? body, bool badDigest, Type failure)
+    {
+        var directory = CreateFixture();
+        var exe = Path.Combine(directory, "Game.EXE");
+        var before = File.ReadAllBytes(exe);
+        var request = new SteamPlanRequest(Root, 42, Exe: "Game.EXE");
+        var baseline = SteamPlanner.Plan(request);
+        Assert.Empty(baseline.Refusals);
+        string digest = badDigest ? new string('0', 64) :
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body ?? "")));
+        const string candidateCommit = "1111111111111111111111111111111111111111";
+        using var candidateLock = new MemoryStream(Encoding.UTF8.GetBytes(
+            $$"""{"commit":"{{candidateCommit}}","sha256":"{{digest}}"}"""));
+        using var http = new HttpClient(new CandidateHandler(candidateCommit, body));
+
+        var error = await Record.ExceptionAsync(() => PlanningCatalog.VerifyRemoteAsync(http, candidateLock));
+        Assert.NotNull(error);
+        Assert.IsAssignableFrom(failure, error);
+
+        var after = SteamPlanner.Plan(request);
+        Assert.Equal(JsonSerializer.Serialize(baseline), JsonSerializer.Serialize(after));
+        Assert.Equal(new[] { exe }, Directory.GetFileSystemEntries(directory));
+        Assert.Equal(before, File.ReadAllBytes(exe));
+    }
+
+    private sealed class CandidateHandler(string commit, string? body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal($"https://raw.githubusercontent.com/RankFTW/RHI/{commit}/manifest.json", request.RequestUri!.AbsoluteUri);
+            return body is null
+                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("Fixture network unavailable"))
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
     }
 
     private string CreateFixture()

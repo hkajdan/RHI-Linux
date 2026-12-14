@@ -1,14 +1,13 @@
-using System.Security.Cryptography;
-using System.Text;
 using RenoDXCommander.Models;
 using RenoDXCommander.Services;
 
 namespace RHI.Linux;
 
-public sealed record SteamPlanRequest(string SteamRoot, uint AppId, string Catalog, string? Library = null,
+public sealed record SteamPlanRequest(string SteamRoot, uint AppId, string? Catalog = null, string? Library = null,
     string? Exe = null, GraphicsApiType? Api = null, bool RenoDx = false);
 public sealed record PlanFile(string Path, bool Occupied);
-public sealed record SteamPlan(uint AppId, int CatalogVersion, string CatalogSha256, string Mod,
+public sealed record SteamPlan(uint AppId, int CatalogVersion, string CatalogSha256, string? CatalogCommit,
+    string SoftwareUpstreamTag, string SoftwareUpstreamCommit, string Mod,
     IReadOnlyList<SteamGame> Installations, SteamGame? Game, IReadOnlyList<string> Executables,
     string? Executable, string? Architecture, GraphicsApiType? Api, string? ApiSource,
     IReadOnlyList<GraphicsApiType> ApiChoices, IReadOnlyList<PlanFile> Files, string? RenoDxSnapshot,
@@ -16,11 +15,14 @@ public sealed record SteamPlan(uint AppId, int CatalogVersion, string CatalogSha
 
 public static class SteamPlanner
 {
+    // Software baseline, intentionally independent of catalog/manifest.lock.json.
+    private const string UpstreamTag = "RHI-2.9.6.9";
+    private const string UpstreamCommit = "658c4b1971d9c3850eb62b607d89951c69eb1c68";
+
     public static SteamPlan Plan(SteamPlanRequest request)
     {
-        byte[] bytes = File.ReadAllBytes(request.Catalog);
-        var catalog = ManifestCatalog.ReadForPlanning(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
-        var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var snapshot = PlanningCatalog.Load(request.Catalog);
+        var catalog = snapshot.Manifest;
         var scan = SteamScanner.Scan(request.SteamRoot);
         var installations = scan.Games.Where(game => game.AppId == request.AppId).ToArray();
         SteamGame? game = null;
@@ -32,7 +34,8 @@ public static class SteamPlanner
         var risks = new List<string>();
         var refusals = new List<string>();
 
-        SteamPlan Finish() => new(request.AppId, catalog.Version, digest, request.RenoDx ? "ReShade + RenoDX" : "ReShade",
+        SteamPlan Finish() => new(request.AppId, catalog.Version, snapshot.Sha256, snapshot.Commit,
+            UpstreamTag, UpstreamCommit, request.RenoDx ? "ReShade + RenoDX" : "ReShade",
             installations, game, executables, executable, machine switch
             {
                 MachineType.I386 => "x86",

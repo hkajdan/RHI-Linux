@@ -27,9 +27,13 @@ public static class ManifestCatalog
         if (manifest is null || manifest.Version != 2)
             throw new FormatException("Planning requires a version 2 game catalog.");
 
-        // S02 accepts additive metadata but never ignores a declared requirement it cannot apply.
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.TryGetProperty("requiredFields", out var fields))
+        // Planning accepts additive metadata but never ignores a declared requirement it cannot apply.
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in doc.RootElement.EnumerateObject())
+            if (!properties.TryAdd(property.Name, property.Value))
+                throw new FormatException("Ambiguous game catalog property names.");
+        if (properties.TryGetValue("requiredFields", out var fields))
         {
             if (fields.ValueKind != JsonValueKind.Array)
                 throw new FormatException("Expected a requiredFields array in the game catalog.");
@@ -39,7 +43,7 @@ public static class ManifestCatalog
                     || field.GetString() is not ("version" or "blacklist" or "blacklistPrefixes"
                         or "forceExternalOnly" or "graphicsApiOverrides" or "dllNameOverrides"
                         or "gacSymlinkGames" or "installWarnings" or "snapshotOverrides")
-                    || !doc.RootElement.TryGetProperty(field.GetString()!, out var value)
+                    || !properties.TryGetValue(field.GetString()!, out var value)
                     || value.ValueKind == JsonValueKind.Null)
                     throw new FormatException("Required catalog field is absent or not supported by planning.");
             }

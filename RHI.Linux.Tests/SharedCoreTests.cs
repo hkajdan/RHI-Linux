@@ -47,6 +47,14 @@ public sealed class SharedCoreTests
             ManifestCatalog.ReadForPlanning("""{"version":2,"requiredFields":["futureRequired"],"futureRequired":true}"""));
         Assert.Throws<FormatException>(() => ManifestCatalog.ReadForPlanning("""{"version":2,"requiredFields":["blacklist"]}"""));
         Assert.NotNull(ManifestCatalog.ReadForPlanning("""{"version":2,"requiredFields":["blacklist"],"blacklist":[]}"""));
+        Assert.Throws<FormatException>(() =>
+            ManifestCatalog.ReadForPlanning("""{"version":2,"RequiredFields":["futureRequired"]}"""));
+        Assert.Throws<FormatException>(() =>
+            ManifestCatalog.ReadForPlanning("""{"version":2,"requiredFields":[],"RequiredFields":["futureRequired"]}"""));
+        Assert.Throws<FormatException>(() =>
+            ManifestCatalog.ReadForPlanning("""{"version":2,"RequiredFields":["futureRequired"]}"""));
+        Assert.Throws<FormatException>(() =>
+            ManifestCatalog.ReadForPlanning("""{"version":2,"requiredFields":[],"RequiredFields":["futureRequired"]}"""));
     }
 
     [Theory]

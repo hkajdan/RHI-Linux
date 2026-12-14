@@ -1,2 +1,3 @@
-# The pinned catalogue fixture is verified byte for byte on Windows and Linux.
+# Snapshot hashes identify the exact upstream bytes, on every checkout.
+catalog/manifest.json -text
 RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json -text

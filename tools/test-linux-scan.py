@@ -43,6 +43,10 @@ def main():
         invalid = root / "steamapps/appmanifest_101.acf"
         invalid.write_text('"AppState" {', encoding="utf-8")
 
+        unusable_catalogs = [fixture / "broken.json", fixture / "incompatible.json"]
+        unusable_catalogs[0].write_text("{", encoding="utf-8")
+        unusable_catalogs[1].write_text('{"version":2,"requiredFields":["futureRequired"]}', encoding="utf-8")
+
         before = snapshot(fixture)
         command = [*cli, "scan", "--steam-root", str(root), "--json"]
         first = subprocess.run(command, capture_output=True, check=True)
@@ -69,13 +73,14 @@ def main():
         assert usage.returncode == 2 and not usage.stdout and b"Usage:" in usage.stderr
 
         catalog = Path("RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json").resolve()
-        plan_command = [*cli, "plan", "--steam-root", str(root), "--appid", "42",
-                        "--catalog", str(catalog), "--json"]
+        default_plan = [*cli, "plan", "--steam-root", str(root), "--appid", "42", "--json"]
+        plan_command = [*default_plan, "--catalog", str(catalog)]
         plan = subprocess.run(plan_command, capture_output=True)
         assert plan.returncode == 3 and not plan.stderr
         preview = json.loads(plan.stdout)
         assert preview["game"]["library"] == str(external)
         assert preview["catalogSha256"] == hashlib.sha256(catalog.read_bytes()).hexdigest()
+        assert preview["catalogCommit"] is None  # An arbitrary local file has no asserted upstream provenance.
         assert preview["refusals"] == ["choose-executable"] and preview["files"] == []
         assert subprocess.run(plan_command, capture_output=True).stdout == plan.stdout
         success_command = [*plan_command, "--exe", "Fixture.exe", "--api", "DX11"]
@@ -86,6 +91,21 @@ def main():
         assert proposal["apiSource"] == "user" and proposal["executable"] == str(game / "Fixture.exe")
         assert proposal["files"] == [{"path": str(game / "dxgi.dll"), "occupied": False}]
         assert subprocess.run(success_command, capture_output=True, check=True).stdout == success.stdout
+
+        pinned = [*default_plan, "--exe", "Fixture.exe", "--api", "DX11"]
+        lock = json.loads(Path("catalog/manifest.lock.json").read_text(encoding="utf-8"))
+        offline = subprocess.run(pinned, capture_output=True, check=True)
+        assert not offline.stderr
+        published = json.loads(offline.stdout)
+        assert published["softwareUpstreamTag"] == "RHI-2.9.6.9"
+        assert published["softwareUpstreamCommit"] == "658c4b1971d9c3850eb62b607d89951c69eb1c68"
+        assert published["catalogCommit"] == lock["commit"] != published["softwareUpstreamCommit"]
+        assert published["catalogSha256"] == lock["sha256"]
+        assert published["catalogVersion"] == 2 and published["files"] == proposal["files"]
+        for invalid_catalog in unusable_catalogs:
+            result = subprocess.run([*pinned, "--catalog", str(invalid_catalog)], capture_output=True)
+            assert result.returncode == 1 and not result.stdout and b"Plan failed" in result.stderr
+        assert subprocess.run(pinned, capture_output=True, check=True).stdout == offline.stdout
 
         # Do not compare atime: reads may update it on the host filesystem.
         assert snapshot(fixture) == before, "Scan or plan modified the Steam fixture"

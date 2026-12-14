@@ -33,6 +33,15 @@ try
         return plan.Refusals.Count == 0 ? 0 : 3;
     }
 
+    if (args is ["catalog", "verify", "--lock", var lockPath, "--json"] && HasValue(lockPath))
+    {
+        using var candidateLock = File.OpenRead(lockPath);
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        var result = await PlanningCatalog.VerifyRemoteAsync(http, candidateLock);
+        Console.WriteLine(JsonSerializer.Serialize(result, json));
+        return 0;
+    }
+
     if (ProfileCommand.Parse(args) is { } profile)
     {
         Console.WriteLine(JsonSerializer.Serialize(await profile.ExecuteAsync(), json));
@@ -48,14 +57,18 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or A
     or JsonException or InvalidDataException or HttpRequestException or BadImageFormatException
     or OperationCanceledException or TimeoutException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
 {
-    var action = args.FirstOrDefault() switch { "scan" => "Steam scan", "profile" => "Profile", _ => "Plan" };
+    var action = args.FirstOrDefault() switch
+    {
+        "scan" => "Steam scan", "profile" => "Profile", "catalog" => "Catalog verification", _ => "Plan"
+    };
     Console.Error.WriteLine($"{action} failed: {ex.Message}");
     return 1;
 }
 
 Console.Error.WriteLine("Usage: scan --steam-root <path> --json");
-Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --catalog <file> --json");
-Console.Error.WriteLine("            [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
+Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --json");
+Console.Error.WriteLine("            [--catalog <file>] [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
+Console.Error.WriteLine("       catalog verify --lock <file> --json");
 ProfileCommand.PrintUsage();
 return 2;
 
@@ -82,7 +95,7 @@ static SteamPlanRequest? ParsePlan(string[] args)
 
     var mod = options.GetValueOrDefault("--mod");
     if (!options.ContainsKey("--json") || !options.TryGetValue("--steam-root", out var root)
-        || !options.TryGetValue("--catalog", out var catalog) || mod is not (null or "reshade" or "renodx")
+        || mod is not (null or "reshade" or "renodx")
         || !uint.TryParse(options.GetValueOrDefault("--appid"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id) || id == 0)
         return null;
     GraphicsApiType? api = null;
@@ -92,6 +105,6 @@ static SteamPlanRequest? ParsePlan(string[] args)
         if (api is not (GraphicsApiType.DirectX11 or GraphicsApiType.DirectX12))
             return null;
     }
-    return new(root, id, catalog, options.GetValueOrDefault("--library"), options.GetValueOrDefault("--exe"),
-        api, mod == "renodx");
+    return new(root, id, options.GetValueOrDefault("--catalog"), options.GetValueOrDefault("--library"),
+        options.GetValueOrDefault("--exe"), api, mod == "renodx");
 }

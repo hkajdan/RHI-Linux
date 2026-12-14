@@ -10,8 +10,7 @@ Dans `devenv shell`, renseigner `APP_ID` avec l'identifiant du jeu, puis lancer 
 
 ```sh
 dotnet run --project RHI.Linux.Cli -- plan \
-  --steam-root "$HOME/.local/share/Steam" --appid "$APP_ID" \
-  --catalog RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json --json
+  --steam-root "$HOME/.local/share/Steam" --appid "$APP_ID" --json
 ```
 
 Le JSON donne les installations et les exécutables candidats du premier niveau. Relancer avec `--library <chemin>` si plusieurs installations existent ou que la découverte est incomplète, puis `--exe <chemin relatif au jeu ou absolu>` pour choisir un exécutable. Un exécutable en sous-dossier peut être désigné explicitement. Les liens sous la bibliothèque ne sont pas suivis dans ce parcours de planification.
@@ -19,7 +18,7 @@ Le JSON donne les installations et les exécutables candidats du premier niveau.
 - ReShade est le mod par défaut. La prévisualisation ne propose qu'un proxy local DX11/DX12, à côté de l'exécutable choisi. Un nom déjà occupé (sans distinction de casse) entraîne un refus, même si le fichier ressemble à ReShade.
 - L'API est présumée à partir des imports PE, ou imposée par un override exact du catalogue. Si les indices manquent ou proposent plusieurs API, `--api DX11` / `--api DX12` permet un choix explicite compatible avec les indices disponibles. La provenance est incluse ; DXGI seul n'est pas une preuve de D3D12.
 - `--mod renodx` ajoute au plan ReShade l'URL de snapshot RenoDX si un override HTTPS exact existe. Pas de rapprochement approximatif, de téléchargement, ni d'inférence des fichiers contenus dans le snapshot. Le plan ne prouve ni le chargement sous Proton, ni l'absence d'anti-cheat.
-- Le SHA-256 identifie le catalogue local lu. La version 2 est la seule interprétée par `plan`. Les champs additionnels sont ignorés, sauf ceux explicitement déclarés dans `requiredFields`, qui doivent être présents et pris en charge. La lecture historique WinUI reste permissive.
+- Par défaut, `plan` utilise le [snapshot embarqué et verrouillé](UPSTREAM-SYNC.md#dernier-snapshot-valide). Le plan indique le tag et le commit de la base logicielle upstream, et le commit, le SHA-256 et la version du catalogue. On peut comparer un autre fichier avec `--catalog <fichier>` : son SHA-256 est calculé mais son commit n'est pas revendiqué. La version 2 est la seule interprétée ; les champs déclarés dans `requiredFields` doivent être présents et pris en charge. La lecture historique WinUI reste permissive.
 - Code de sortie : `0` pour une proposition à relire, `3` pour un plan JSON refusé ou qui requiert un choix, `2` pour des arguments invalides, `1` pour un catalogue ou une racine inutilisable. Même avec un code `0`, le CLI ne crée ni dossier de jeu, ni cache, ni proxy, et ne lance rien.
 
 ## Validation locale

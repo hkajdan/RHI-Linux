@@ -5,6 +5,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../catalog/manifest.json" LogicalName="RHI.Linux.Catalog.manifest.json" />
+    <EmbeddedResource Include="../catalog/manifest.lock.json" LogicalName="RHI.Linux.Catalog.manifest.lock.json" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../RHI.Core/RHI.Core.csproj" />
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>RHI.Linux.Tests</_Parameter1>

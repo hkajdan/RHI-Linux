@@ -56,6 +56,14 @@ try
         return 0;
     }
 
+    if (args is ["profile", "verify-optiscaler-assets", "--archive", var optiScalerArchive, "--json"]
+        && HasValue(optiScalerArchive))
+    {
+        var result = await RHI.Linux.Profiles.OptiScalerAssets.VerifyAsync(optiScalerArchive);
+        Console.WriteLine(JsonSerializer.Serialize(result, json));
+        return 0;
+    }
+
     if (VulkanProfileCommand.Parse(args) is { } vulkan)
     {
         Console.WriteLine(JsonSerializer.Serialize(await vulkan.ExecuteAsync(), json));

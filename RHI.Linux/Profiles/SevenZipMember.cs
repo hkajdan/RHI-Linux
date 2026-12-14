@@ -9,27 +9,47 @@ internal static class SevenZipMember
     {
         if (member.FileName is not ("ReShade32.dll" or "ReShade64.dll"))
             throw new InvalidDataException("Only a pinned ReShade DLL can be extracted.");
-        var temp = Directory.CreateTempSubdirectory("rhi-reshade-");
+        var extracted = await ExtractRootMembersAsync(installer, [(member.FileName, member.Size)], cancellation);
+        return extracted[member.FileName];
+    }
+
+    // Only use with archives whose bytes were already verified by the caller.
+    internal static async Task<IReadOnlyDictionary<string, byte[]>> ExtractRootMembersAsync(byte[] archive,
+        IReadOnlyList<(string Name, int Size)> members, CancellationToken cancellation)
+    {
+        if (members.Any(member => member.Size <= 0 || member.Name.Length == 0 || member.Name is "." or ".."
+            || member.Name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))))
+            throw new InvalidDataException("Invalid pinned 7-Zip member name or size.");
+
+        var temp = Directory.CreateTempSubdirectory("rhi-7zip-");
         try
         {
-            string path = Path.Combine(temp.FullName, "installer.bin");
-            await File.WriteAllBytesAsync(path, installer, cancellation);
+            string path = Path.Combine(temp.FullName, "archive.bin");
+            await File.WriteAllBytesAsync(path, archive, cancellation);
             var tool = Find7Zip();
             var listing = Encoding.UTF8.GetString(await Run(tool, ["l", "-slt", "-ba", "-sccUTF-8", "--", path],
                 64 * 1024, cancellation));
-            var matches = listing.Split('\n').Select(line => line.TrimEnd('\r'))
+            var paths = listing.Split('\n').Select(line => line.TrimEnd('\r'))
                 .Where(line => line.StartsWith("Path = ", StringComparison.Ordinal))
-                .Select(line => line["Path = ".Length..])
-                .Where(name => Path.GetFileName(name.Replace('\\', '/')).Equals(member.FileName, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            if (matches.Length != 1 || matches[0] != member.FileName)
-                throw new InvalidDataException("The selected ReShade member must be unique and at the archive root.");
+                .Select(line => line["Path = ".Length..]).ToArray();
+            foreach (var member in members)
+            {
+                var matches = paths.Where(name => Path.GetFileName(name.Replace('\\', '/'))
+                    .Equals(member.Name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if (matches.Length != 1 || matches[0] != member.Name)
+                    throw new InvalidDataException($"'{member.Name}' must be unique and at the archive root.");
+            }
 
-            var bytes = await Run(tool, ["e", "-so", "-spd", "-ssc", "-r-", "--", path, member.FileName],
-                member.Size, cancellation);
-            if (bytes.Length != member.Size)
-                throw new InvalidDataException("Unexpected ReShade member size.");
-            return bytes;
+            var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var member in members)
+            {
+                var bytes = await Run(tool, ["e", "-so", "-spd", "-ssc", "-r-", "--", path, member.Name],
+                    member.Size, cancellation);
+                if (bytes.Length != member.Size)
+                    throw new InvalidDataException($"Unexpected expanded size for '{member.Name}'.");
+                result.Add(member.Name, bytes);
+            }
+            return result;
         }
         finally { temp.Delete(recursive: true); }
     }
@@ -41,7 +61,7 @@ internal static class SevenZipMember
             foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
                 if (Path.IsPathFullyQualified(directory) && File.Exists(Path.Combine(directory, name)))
                     return Path.Combine(directory, name);
-        throw new FileNotFoundException("Linux 7-Zip (7zz or 7z) is required to read the ReShade installer.");
+        throw new FileNotFoundException("Linux 7-Zip (7zz or 7z) is required to read the pinned archive.");
     }
 
     private static async Task<byte[]> Run(string file, string[] arguments, int limit, CancellationToken cancellation)

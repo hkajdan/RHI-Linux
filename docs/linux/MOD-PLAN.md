@@ -33,6 +33,23 @@ La revue se limite à **DX12 x64** et propose uniquement le nom du proxy `dxgi.d
 
 Ce plan ne sélectionne aucun artefact, n’installe rien, ne configure ni Steam ni Proton et ne confirme pas le chargement, l’upscaling ou la génération d’images. Il ne concerne pas la chaîne RDR2/Vulkan.
 
+### Vérifier l’archive OptiScaler épinglée
+
+Télécharger séparément l’[archive officielle v0.9.5](https://github.com/optiscaler/OptiScaler/releases/tag/v0.9.5), asset GitHub `756098611`, puis vérifier sa copie locale dans `devenv shell` (7-Zip requis) :
+
+```sh
+dotnet run --project RHI.Linux.Cli -- profile verify-optiscaler-assets \
+  --archive "$OPTISCALER_ARCHIVE" --json
+```
+
+| Entrée | Taille (octets) | SHA-256 |
+|---|---:|---|
+| `Optiscaler_0.9.5-final.20261116.7z` | 70 418 897 | `77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662` |
+| `OptiScaler.dll` (PE x64) | 26 052 912 | `e2300905b2b7e6e14c8c4b02c0c555c4582fafc92a2e36e117ce027b7e259d59` |
+| `OptiScaler.ini` (modèle fourni) | 47 713 | `4f3314dc1fc4ecad800b2ce99c2adf972eda3954504dc3a273487ddaab75924d` |
+
+La vérification ne télécharge rien. Elle transmet à 7-Zip une copie temporaire des octets vérifiés, lit les deux membres exacts à la racine vers la mémoire et supprime la copie temporaire. Elle n’exécute pas les scripts de l’archive, n’extrait ni ne qualifie les autres DLL et ne touche ni au jeu, ni au préfixe, ni aux options de Steam. Les deux membres vérifiés ne constituent pas une recette d’installation complète. Le JSON indique `protonLoadingValidated: false`.
+
 ## Validation locale
 
 ```sh

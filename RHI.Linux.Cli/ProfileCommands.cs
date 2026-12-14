@@ -81,6 +81,7 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
     {
         Console.Error.WriteLine("       profile verify-assets --appid <id> --json");
         Console.Error.WriteLine("       profile verify-vulkan-assets --reshade-zip <file> --loader-zip <file> --renodx-addon <file> --json");
+        Console.Error.WriteLine("       profile verify-optiscaler-assets --archive <file> --json");
         Console.Error.WriteLine("       profile preview|install|resume|remove|launch --steam-root <path> --appid <id> --json");
         Console.Error.WriteLine("           [--steam-options <current string>] [--confirm-offline for install, resume, launch]");
         Console.Error.WriteLine("       profile inventory --steam-root <path> --appid <id> --json");

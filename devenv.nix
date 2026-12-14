@@ -8,6 +8,7 @@
   };
 
   packages = with pkgs; [
+    _7zz
     git
     jq
     python3

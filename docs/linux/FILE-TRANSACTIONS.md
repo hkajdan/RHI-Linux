@@ -1,6 +1,6 @@
 # S03 — Transactions sur fixtures
 
-`FileTransactionStore` est une API interne au parcours de développement Linux. **Il n'y a pas de commande CLI d'écriture.** Le `plan` S02 est une prévisualisation : il ne constitue pas un plan de transaction et n'autorise aucune écriture. L'entrée S03 est un `FileTransactionPlan` explicite avec racine d'installation existante, préfixe existant facultatif et liste de fichiers préparés. Le préfixe sert uniquement d'identité de verrouillage ; S03 n'y écrit pas.
+`FileTransactionStore` est le moteur du parcours Linux, validé ici sur fixtures. S03 n'exposait pas de commande d'écriture ; les profils explicites de S04 réutilisent désormais ce moteur. Le `plan` S02 reste une prévisualisation : il ne constitue pas un plan de transaction et n'autorise aucune écriture. L'entrée S03 est un `FileTransactionPlan` explicite avec racine d'installation existante, préfixe existant facultatif et liste de fichiers préparés. Le préfixe sert uniquement d'identité de verrouillage ; S03 n'y écrit pas.
 
 ## Propriété et sauvegardes
 
@@ -18,7 +18,7 @@
 ## Limites testées et non testées
 
 - Linux x64, procfs et système de fichiers acceptant `O_TMPFILE`, les liens et la synchronisation des répertoires. Validé sur Btrfs et tmpfs avec des fixtures ; les coupures d'alimentation et les autres systèmes de fichiers ne sont pas testés.
-- Au plus 32 fichiers, 4 Mio par image et 16 Mio au total pour le contenu à installer et les sauvegardes. Le journal garde les deux images de chaque fichier, y compris après restauration réussie. Pas de sous-répertoire à créer, ni de prise en charge des ACL, des attributs étendus ou de la restauration des dates.
+- Au plus 32 fichiers, 8 Mio par image et 16 Mio au total pour le contenu à installer et les sauvegardes. Le journal garde les deux images de chaque fichier, y compris après restauration réussie. Pas de sous-répertoire à créer, ni de prise en charge des ACL, des attributs étendus ou de la restauration des dates.
 - L'opération doit avoir lieu jeu, Steam et autres installateurs arrêtés. Les empreintes sont revérifiées avant publication et en fin d'opération ; les verrous ne protègent pas contre un autre programme qui écrit en même temps ou renomme une racine hors du protocole.
 
 Tests : `dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj` dans `devenv shell`. L'exécutable de test se relance dans un second processus sur un répertoire temporaire marqué. Les tests l'arrêtent de force pendant la copie, entre la liaison et le renommage, et entre deux étapes. Aucun jeu ni préfixe utilisateur n'est utilisé.

@@ -6,7 +6,11 @@ using RenoDXCommander.Services;
 
 namespace RHI.Linux.Transactions;
 
-public sealed record TransactionScope(string InstallationDirectory, string? PrefixDirectory = null);
+public sealed record TransactionScope(string InstallationDirectory, string? PrefixDirectory = null)
+{
+    internal string? ExpectedInstallationIdentity { get; init; }
+    internal string? ExpectedPrefixIdentity { get; init; }
+}
 // Null means the target must not exist, even if it already contains the intended payload.
 public sealed record TransactionFile(string Name, byte[] Payload, string? ExpectedSha256 = null);
 public sealed record FileTransactionPlan(TransactionScope Scope, IReadOnlyList<TransactionFile> Files);
@@ -25,7 +29,7 @@ public sealed class FileTransactionStore
 {
     private const int Version = 1;
     private const int MaxFiles = 32;
-    private const int MaxFileBytes = 4 * 1024 * 1024;
+    private const int MaxFileBytes = 8 * 1024 * 1024;
     private const int MaxImageBytes = 16 * 1024 * 1024;
     private const int MaxJournalBytes = 24 * 1024 * 1024;
     private const int PrivateFileMode = 0x180;
@@ -83,12 +87,19 @@ public sealed class FileTransactionStore
         });
     }
 
-    public TransactionResult Resume(TransactionScope scope) => Locked(scope, (game, state, key, prefix) =>
-        Advance(game, state, key, RequiredJournal(state, key, prefix)));
-
-    public TransactionResult Remove(TransactionScope scope) => Locked(scope, (game, state, key, prefix) =>
+    public TransactionResult Resume(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, state, key, prefix) =>
     {
         var journal = RequiredJournal(state, key, prefix);
+        if (expectedId is not null && expectedId != journal.Id)
+            throw new TransactionRefusedException("The selected transaction changed before resume.");
+        return Advance(game, state, key, journal);
+    });
+
+    public TransactionResult Remove(TransactionScope scope, string? expectedId = null) => Locked(scope, (game, state, key, prefix) =>
+    {
+        var journal = RequiredJournal(state, key, prefix);
+        if (expectedId is not null && expectedId != journal.Id)
+            throw new TransactionRefusedException("The selected transaction changed before removal.");
         if (journal.Phase == TransactionPhase.Applying)
             throw new TransactionRefusedException("Application is interrupted; resume it before removal.");
         if (journal.Phase != TransactionPhase.Installed)
@@ -98,6 +109,15 @@ public sealed class FileTransactionStore
         journal = journal with { Phase = TransactionPhase.Restoring, Progress = 0 };
         Save(state, key, journal);
         return Advance(game, state, key, journal);
+    });
+
+    public TransactionInventory VerifyInstalled(TransactionScope scope) => Locked(scope, (game, state, key, prefix) =>
+    {
+        var journal = RequiredJournal(state, key, prefix);
+        if (journal.Phase != TransactionPhase.Installed)
+            throw new TransactionRefusedException("This installation has no completed transaction.");
+        CheckAll(game, journal);
+        return ToInventory(journal);
     });
 
     public TransactionInventory? Inventory(TransactionScope scope) => Locked(scope, (_, state, key, prefix) =>
@@ -181,6 +201,9 @@ public sealed class FileTransactionStore
         using var prefix = prefixPath is null ? null : LinuxTransactionDirectory.Open(prefixPath);
         string key = game.Identity;
         string? prefixKey = prefix?.Identity;
+        if (scope.ExpectedInstallationIdentity is { } expectedGame && expectedGame != key
+            || scope.ExpectedPrefixIdentity is { } expectedPrefix && expectedPrefix != prefixKey)
+            throw new TransactionRefusedException("The selected installation or prefix was replaced after validation.");
         var roots = new HashSet<string>(StringComparer.Ordinal) { key };
         if (prefixKey is not null)
             roots.Add(prefixKey);

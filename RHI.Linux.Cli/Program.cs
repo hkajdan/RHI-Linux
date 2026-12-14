@@ -32,16 +32,31 @@ try
         Console.WriteLine(JsonSerializer.Serialize(plan, json));
         return plan.Refusals.Count == 0 ? 0 : 3;
     }
+
+    if (ProfileCommand.Parse(args) is { } profile)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(await profile.ExecuteAsync(), json));
+        return 0;
+    }
 }
-catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException or JsonException)
+catch (RHI.Linux.Transactions.TransactionRefusedException ex)
 {
-    Console.Error.WriteLine(args.FirstOrDefault() == "scan" ? $"Steam scan failed: {ex.Message}" : $"Plan failed: {ex.Message}");
+    Console.Error.WriteLine($"Profile refused: {ex.Message}");
+    return 3;
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException
+    or JsonException or InvalidDataException or HttpRequestException or BadImageFormatException
+    or OperationCanceledException or TimeoutException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
+{
+    var action = args.FirstOrDefault() switch { "scan" => "Steam scan", "profile" => "Profile", _ => "Plan" };
+    Console.Error.WriteLine($"{action} failed: {ex.Message}");
     return 1;
 }
 
 Console.Error.WriteLine("Usage: scan --steam-root <path> --json");
 Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --catalog <file> --json");
 Console.Error.WriteLine("            [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
+ProfileCommand.PrintUsage();
 return 2;
 
 static bool HasValue(string? value) => !string.IsNullOrWhiteSpace(value)

@@ -1,0 +1,32 @@
+using RenoDXCommander.Models;
+using RenoDXCommander.Services;
+
+namespace RHI.Linux.Profiles;
+
+internal sealed record ArtifactPin(Uri Url, int Size, string Sha256);
+internal sealed record DllPin(string FileName, int Size, string Sha256, MachineType Machine);
+internal sealed record RenoDxProfile(uint AppId, string Name, string Executable, GraphicsApiType Api,
+    string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx);
+
+internal static class ProfileCatalog
+{
+    internal const string ReShadeVersion = "6.9.0";
+    private static readonly ArtifactPin Installer = new(
+        new("https://reshade.me/downloads/ReShade_Setup_6.9.0_Addon.exe"), 4436008,
+        "838cff900d7a3f43825ec53bdeb48cf16db0583096005b05d144f0336312bddc");
+
+    public static RenoDxProfile Get(uint appId) => appId switch
+    {
+        220240 => new(220240, "Far Cry 3 (DX11, single-player only)", "bin/farcry3_d3d11.exe",
+            GraphicsApiType.DirectX11, "dxgi.dll", Installer,
+            new("ReShade32.dll", 4502528, "e1225ed83ba10bdc7f0e4fbded28fbfe514eb8f57da7b1b86b88b1d6a962f67f", MachineType.I386),
+            new(new("https://renodx.com/renodx-duniaengine.addon32"), 5501440, "c64e0239315d93d92409b80fb00fc6237874ff3f9b072b4f3420f46e5af75ffd"),
+            new("renodx-duniaengine.addon32", 5501440, "c64e0239315d93d92409b80fb00fc6237874ff3f9b072b4f3420f46e5af75ffd", MachineType.I386)),
+        1462040 => new(1462040, "FINAL FANTASY VII REMAKE INTERGRADE", "End/Binaries/Win64/ff7remake_.exe",
+            GraphicsApiType.DirectX12, "dxgi.dll", Installer,
+            new("ReShade64.dll", 5761536, "3077d9683d2a567dc86c2d936d817b6e9cb7bdd31f060eb8223f6abd6addc75b", MachineType.x64),
+            new(new("https://renodx.com/renodx-ff7remake.addon64"), 2893312, "e3536164367dec23f0a54a402b093e19b3dbf9874f012c78e4b2a4f215b91b44"),
+            new("renodx-ff7remake.addon64", 2893312, "e3536164367dec23f0a54a402b093e19b3dbf9874f012c78e4b2a4f215b91b44", MachineType.x64)),
+        _ => throw new InvalidDataException("This AppID has no approved S04 profile.")
+    };
+}

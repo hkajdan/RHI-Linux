@@ -109,6 +109,19 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         throw Error("lock", name, errno);
     }
 
+    internal IEnumerable<string> Names() =>
+        Directory.EnumerateFileSystemEntries(ProcPath(handle)).Select(Path.GetFileName).OfType<string>();
+
+    internal FileStream OpenForInspection(string name)
+    {
+        using var entry = OpenFd(Fd(handle), name, PathFlag | NoFollow | CloseOnExec);
+        if ((Stat(entry).Mode & KindMask) != Regular)
+            throw new TransactionRefusedException($"'{name}' is not an ordinary, non-linked executable.");
+        var readable = OpenFd(AtCurrentDirectory, ProcPath(entry), CloseOnExec);
+        try { return new FileStream(readable, FileAccess.Read); }
+        catch { readable.Dispose(); throw; }
+    }
+
     public FileImage? Read(string name, int maximumBytes, bool gameTarget = false)
     {
         if (gameTarget && Directory.EnumerateFileSystemEntries(ProcPath(handle))

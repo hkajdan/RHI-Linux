@@ -68,6 +68,33 @@ public sealed class ProfileWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task ReviewedInstallMatchesCliAndPublishedInventoryDoesNotCreateState()
+    {
+        var fixture = CreateProfile(1462040, true, GraphicsApiType.DirectX12);
+        using var http = CreateHttp(fixture);
+        var workflow = Workflow(fixture, http);
+        uint id = fixture.Profile.AppId;
+        Assert.Null(workflow.GetManagedInventory(Root, id));
+        Assert.False(Directory.Exists(StateDirectory));
+        var review = workflow.Review(Root, id, "-fixture");
+        var foreign = Path.Combine(fixture.Destination, "dxgi.dll");
+        File.WriteAllText(foreign, "appeared after the review");
+        await Assert.ThrowsAsync<TransactionRefusedException>(() => workflow.InstallReviewedAsync(review, true));
+        Assert.Empty(downloaded);
+        Assert.False(Directory.Exists(StateDirectory));
+        File.Delete(foreign);
+
+        var cli = await workflow.InstallAsync(Root, id, "-fixture", true);
+        Assert.Equal(cli.Inventory.Id, workflow.GetManagedInventory(Root, id)!.Id);
+        Assert.Throws<TransactionRefusedException>(() => workflow.Remove(Root, id, "different-review"));
+        workflow.Remove(Root, id);
+        var gui = await workflow.InstallReviewedAsync(workflow.Review(Root, id, "-fixture"), true);
+        Assert.Equal(cli.Inventory.Files, gui.Inventory.Files);
+        Assert.Equal(TransactionPhase.Removed, workflow.Remove(Root, id, gui.Inventory.Id).Inventory.Phase);
+        Assert.Equal(fixture.Executable, Assert.Single(Directory.GetFiles(fixture.Destination)));
+    }
+
+    [Fact]
     public async Task FailsClosedOnForeignProxyOptionsAntiCheatAndMissingConsent()
     {
         var fixture = CreateProfile(1462040, true, GraphicsApiType.DirectX12);

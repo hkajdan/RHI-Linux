@@ -16,13 +16,16 @@ public static class SteamScanner
 {
     private sealed record Installation(uint AppId, string? Name, string Library, string GameDirectory);
 
-    public static SteamScanResult Scan(string steamRoot)
+    public static SteamScanResult Scan(string steamRoot) => Scan(steamRoot, out _);
+
+    internal static SteamScanResult Scan(string steamRoot, out IReadOnlyList<string> declaredLibraries)
     {
         steamRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(steamRoot));
         var diagnostics = new List<SteamScanDiagnostic>();
         var libraries = new SortedSet<string>(StringComparer.Ordinal) { steamRoot };
         var vdf = Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
         bool complete = ReadLibraries(vdf, libraries, diagnostics);
+        declaredLibraries = libraries.ToArray();
         var available = new List<string>();
         var installations = new List<Installation>();
 

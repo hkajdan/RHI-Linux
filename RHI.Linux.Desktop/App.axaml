@@ -1,0 +1,101 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:RHI.Linux.Desktop"
+             x:Class="RHI.Linux.Desktop.App" RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <local:CoverArtConverter x:Key="CoverArt" />
+    <!-- TabsTheme.cs supplies the base colours for both Tabs and Spotlight upstream. -->
+    <Color x:Key="SystemAccentColor">#6FA8FF</Color>
+    <SolidColorBrush x:Key="RhiBase" Color="#0B0F17" />
+    <SolidColorBrush x:Key="RhiSidebar" Color="#0E131D" />
+    <SolidColorBrush x:Key="RhiCard" Color="#121824" />
+    <SolidColorBrush x:Key="RhiHero" Color="#10161F" />
+    <SolidColorBrush x:Key="RhiLine" Color="#1F2737" />
+    <SolidColorBrush x:Key="RhiSecondary" Color="#AEB7C7" />
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="LetterSpacing" Value="1" />
+      <Setter Property="Foreground" Value="{StaticResource RhiSecondary}" />
+    </Style>
+    <Style Selector="TextBlock.subtle">
+      <Setter Property="Foreground" Value="{StaticResource RhiSecondary}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="Button.chrome">
+      <Setter Property="Background" Value="{StaticResource RhiCard}" />
+      <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="9,5" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Window.compact Button.wideOnly">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button.chrome:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.tile:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource RhiCard}" />
+      <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />
+      <Setter Property="Foreground" Value="#8D97AA" />
+    </Style>
+    <Style Selector="RadioButton.segment">
+      <Setter Property="Padding" Value="11,6" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Background" Value="{StaticResource RhiCard}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border x:Name="SegmentSurface" CornerRadius="5" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+            <ContentPresenter x:Name="PART_ContentPresenter" Content="{TemplateBinding Content}" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="RadioButton.segment:pointerover /template/ Border#SegmentSurface">
+      <Setter Property="Background" Value="#1A2944" />
+    </Style>
+    <Style Selector="RadioButton.segment:checked /template/ Border#SegmentSurface">
+      <Setter Property="Background" Value="#253D65" />
+    </Style>
+    <Style Selector="RadioButton.segment:disabled">
+      <Setter Property="Foreground" Value="#8D97AA" />
+    </Style>
+    <Style Selector="Button.tile">
+      <Setter Property="Background" Value="{StaticResource RhiCard}" />
+      <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="14,10" />
+      <Setter Property="MinHeight" Value="49" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="StackPanel.coverTile">
+      <Setter Property="Width" Value="112" />
+    </Style>
+    <Style Selector="Border.cover">
+      <Setter Property="Height" Value="168" />
+    </Style>
+    <Style Selector="Window.compact StackPanel.coverTile">
+      <Setter Property="Width" Value="77" />
+    </Style>
+    <Style Selector="Window.compact Border.cover">
+      <Setter Property="Height" Value="112" />
+    </Style>
+    <Style Selector="Window.shortWindow StackPanel.coverTile">
+      <Setter Property="Width" Value="65" />
+    </Style>
+    <Style Selector="Window.shortWindow Border.cover">
+      <Setter Property="Height" Value="96" />
+    </Style>
+    <Style Selector="Border.badge">
+      <Setter Property="Background" Value="#CC181D23" />
+      <Setter Property="BorderBrush" Value="{StaticResource RhiLine}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="7,3" />
+    </Style>
+  </Application.Styles>
+</Application>

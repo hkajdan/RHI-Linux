@@ -17,7 +17,10 @@ internal static class ProfileCatalog
     private static readonly DllPin ReShade64 = new("ReShade64.dll", 5761536,
         "3077d9683d2a567dc86c2d936d817b6e9cb7bdd31f060eb8223f6abd6addc75b", MachineType.x64);
 
-    public static RenoDxProfile Get(uint appId) => appId switch
+    public static RenoDxProfile Get(uint appId) =>
+        Find(appId) ?? throw new InvalidDataException("This AppID has no approved S04 profile.");
+
+    internal static RenoDxProfile? Find(uint appId) => appId switch
     {
         220240 => new(220240, "Far Cry 3 (DX11, single-player only)", "bin/farcry3_d3d11.exe",
             GraphicsApiType.DirectX11, "dxgi.dll", Installer,
@@ -40,6 +43,6 @@ internal static class ProfileCatalog
             new(new("https://notvoosh.github.io/renodx/renodx-unityengine.addon64"), 155663360, "498544ea30a74fe2c5638912206237d4c6c60264441a002c034540728f254dde"),
             new("renodx-unityengine.addon64", 155663360, "498544ea30a74fe2c5638912206237d4c6c60264441a002c034540728f254dde", MachineType.x64),
             "-force-d3d11"),
-        _ => throw new InvalidDataException("This AppID has no approved S04 profile.")
+        _ => null
     };
 }

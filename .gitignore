@@ -17,6 +17,8 @@ RHI.Linux.Cli/bin
 RHI.Linux.Cli/obj
 RHI.Linux.Tests/bin
 RHI.Linux.Tests/obj
+RHI.Linux.Desktop/bin
+RHI.Linux.Desktop/obj
 OPTI/
 downloads_tidyup.md
 

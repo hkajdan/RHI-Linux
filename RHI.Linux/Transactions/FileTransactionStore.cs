@@ -161,6 +161,22 @@ public sealed class FileTransactionStore
     public TransactionInventory? Inventory(TransactionScope scope) => Locked(scope, (_, state, key, prefix) =>
         Load(state, key, prefix) is { } journal ? ToInventory(journal) : null);
 
+    // Inspect an atomically published journal only. Real actions revalidate under the existing locks.
+    public TransactionInventory? PublishedInventory(TransactionScope scope) =>
+        WithScope<TransactionInventory?>(scope, (_, key, prefix, roots) =>
+        {
+            LinuxTransactionDirectory state;
+            try { state = LinuxTransactionDirectory.Open(stateDirectory, forbidden: roots); }
+            catch (DirectoryNotFoundException) { return null; }
+            using (state)
+            {
+                state.RequirePrivateState();
+                return state.Read(JournalName(key), MaxJournalBytes) is { } image
+                    ? ToInventory(Decode(image, key, prefix))
+                    : null;
+            }
+        });
+
     private TransactionResult Advance(LinuxTransactionDirectory game, LinuxTransactionDirectory state, string key, Journal journal)
     {
         CheckAll(game, journal);
@@ -231,7 +247,8 @@ public sealed class FileTransactionStore
     private static TransactionRefusedException Conflict(string name) =>
         new($"'{name}' was modified outside the transaction; the journal and backups have been retained.");
 
-    private T Locked<T>(TransactionScope scope, Func<LinuxTransactionDirectory, LinuxTransactionDirectory, string, string?, T> action)
+    private T WithScope<T>(TransactionScope scope,
+        Func<LinuxTransactionDirectory, string, string?, IReadOnlySet<string>, T> action)
     {
         string gamePath = FullPath(scope.InstallationDirectory);
         string? prefixPath = scope.PrefixDirectory is null ? null : FullPath(scope.PrefixDirectory);
@@ -247,6 +264,12 @@ public sealed class FileTransactionStore
         var roots = new HashSet<string>(StringComparer.Ordinal) { key };
         if (prefixKey is not null)
             roots.Add(prefixKey);
+        return action(game, key, prefixKey, roots);
+    }
+
+    private T Locked<T>(TransactionScope scope, Func<LinuxTransactionDirectory, LinuxTransactionDirectory, string, string?, T> action) =>
+        WithScope(scope, (game, key, prefixKey, roots) =>
+    {
         using var state = LinuxTransactionDirectory.Open(stateDirectory, create: true, forbidden: roots);
         state.RequirePrivateState();
         game.RequireFileOwnershipCompatible();
@@ -263,7 +286,7 @@ public sealed class FileTransactionStore
             foreach (var opened in locks)
                 opened.Dispose();
         }
-    }
+    });
 
     private static string JournalName(string key) => $"journal-{HashKey(key)}.json";
     private static string JournalStage(string key) => $"{StagePrefix}journal-{HashKey(key)}";

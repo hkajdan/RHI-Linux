@@ -46,7 +46,11 @@ internal sealed class LinuxTransactionDirectory : IDisposable
                     next = openat(Fd(current), component, DirectoryFlag | NoFollow | CloseOnExec, 0);
                 }
                 if (next < 0)
-                    throw Error("open directory without following links", component);
+                {
+                    int errno = Marshal.GetLastPInvokeError();
+                    var error = Error("open directory without following links", component, errno);
+                    throw errno == NotFound ? new DirectoryNotFoundException(error.Message, error) : error;
+                }
                 current.Dispose();
                 current = new(next, ownsHandle: true);
             }

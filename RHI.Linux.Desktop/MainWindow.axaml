@@ -1,0 +1,227 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RHI.Linux.Desktop.MainWindow" Title="RHI"
+        Width="1280" Height="900" MinWidth="700" MinHeight="460"
+        Background="{StaticResource RhiBase}">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Padding="14,8" Background="{StaticResource RhiSidebar}"
+            BorderBrush="{StaticResource RhiLine}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Image Source="avares://RHI.Linux.Desktop/Assets/icon.ico" Width="29" Height="29" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="RHI" FontSize="15" FontWeight="Bold" />
+            <TextBlock Text="Simplified PC Gaming" Classes="subtle" FontSize="11" />
+          </StackPanel>
+        </StackPanel>
+        <WrapPanel Grid.Column="1" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
+          <Button x:Name="ModsButton" Classes="chrome" Content="Available Mods" />
+          <Button Classes="chrome wideOnly" Content="Shaders &amp; Addons" IsEnabled="False" />
+          <Button Classes="chrome wideOnly" Content="ZeroHook" IsEnabled="False" />
+          <Button Classes="chrome wideOnly" Content="Ultra+ Mod Manager" IsEnabled="False" />
+        </WrapPanel>
+        <WrapPanel Grid.Column="2" x:Name="HeaderActions" ItemSpacing="6" LineSpacing="4"
+                   VerticalAlignment="Center" HorizontalAlignment="Right">
+          <Button x:Name="RefreshButton" Classes="chrome" AutomationProperties.Name="Refresh" ToolTip.Tip="Refresh">
+            <PathIcon Width="15" Height="15" Data="M19,10a7,7 0 1 1-2,-4.9L20,8V3h-2v2a9,9 0 1 0 3,5h-2z"/>
+          </Button>
+          <Button Classes="chrome wideOnly" Content="Update All" IsEnabled="False" />
+          <StackPanel Orientation="Horizontal">
+            <Button Classes="chrome wideOnly" Content="Classic+" IsEnabled="False" />
+            <Button Classes="chrome wideOnly" Content="Tabs" IsEnabled="False" />
+            <Border Classes="badge" Background="#141F33" BorderBrush="#2A3D63" Padding="9,5" VerticalAlignment="Stretch">
+              <TextBlock Text="Spotlight" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
+            </Border>
+          </StackPanel>
+          <Button x:Name="HelpButton" Classes="chrome" Content="Help" />
+          <Button x:Name="AccessButton" Classes="chrome" Content="Settings" />
+        </WrapPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" x:Name="Workspace" RowDefinitions="*,Auto">
+      <ScrollViewer x:Name="DetailScroller" VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled" Margin="20,16,20,10">
+        <StackPanel Width="{Binding #DetailScroller.Viewport.Width}" MaxWidth="1440"
+                    HorizontalAlignment="Center" Spacing="16">
+          <Border CornerRadius="16" Background="{StaticResource RhiHero}" ClipToBounds="True"
+                  BorderBrush="{StaticResource RhiLine}" BorderThickness="1">
+            <Panel x:Name="Banner" Height="340">
+              <Image x:Name="HeroArt" Stretch="UniformToFill" IsVisible="False"
+                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+              <Border IsHitTestVisible="False">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                    <GradientStop Color="#130B0F17" Offset="0" />
+                    <GradientStop Color="#990B0F17" Offset="0.5" />
+                    <GradientStop Color="#F20B0F17" Offset="1" />
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <Grid x:Name="HeroHeader" Margin="24" ColumnDefinitions="*,Auto" ColumnSpacing="18" VerticalAlignment="Bottom">
+                <StackPanel Spacing="9">
+                  <TextBlock x:Name="Headline" Text="Steam library" FontSize="44" FontWeight="ExtraBold" TextWrapping="Wrap" />
+                  <WrapPanel x:Name="Badges" ItemSpacing="6" LineSpacing="4" IsVisible="False">
+                    <Border Classes="badge"><TextBlock x:Name="SourceBadge" FontSize="11" /></Border>
+                    <Border x:Name="ApiBadge" Classes="badge" IsVisible="False"><TextBlock x:Name="ApiText" FontSize="11" /></Border>
+                    <Border x:Name="ArchitectureBadge" Classes="badge" IsVisible="False"><TextBlock x:Name="ArchitectureText" FontSize="11" /></Border>
+                  </WrapPanel>
+                  <SelectableTextBlock x:Name="Details" Text="Discovering Steam sources…" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{StaticResource RhiSecondary}" />
+                  <SelectableTextBlock x:Name="Diagnostics" TextWrapping="Wrap" IsVisible="False" Foreground="#D4A856" />
+                </StackPanel>
+                <Button Grid.Column="1" x:Name="LaunchButton" Classes="chrome" IsEnabled="False" IsVisible="False"
+                        VerticalAlignment="Bottom" Background="#194733" AutomationProperties.Name="Launch">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <PathIcon Width="14" Height="14" Data="M5,3L19,12L5,21Z" />
+                    <TextBlock Text="Launch" FontWeight="Bold" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </Panel>
+          </Border>
+
+          <StackPanel x:Name="GameSections" IsVisible="False" Spacing="10">
+            <TextBlock Classes="section" Text="WHAT’S INSTALLED" />
+            <UniformGrid Columns="3" ColumnSpacing="8">
+              <Button x:Name="ReshadeTile" Classes="tile">
+                <StackPanel Spacing="3"><TextBlock Text="ReShade" FontWeight="SemiBold" />
+                  <TextBlock x:Name="ReShadeState" Classes="subtle" FontSize="11" /></StackPanel>
+              </Button>
+              <Button x:Name="RenodxTile" Classes="tile">
+                <StackPanel Spacing="3"><TextBlock Text="RenoDX HDR" FontWeight="SemiBold" />
+                  <TextBlock x:Name="RenoDxState" Classes="subtle" FontSize="11" /></StackPanel>
+              </Button>
+              <Button Classes="tile" IsEnabled="False">
+                <StackPanel Spacing="3"><TextBlock Text="ReLimiter" FontWeight="SemiBold" />
+                  <TextBlock Text="Not yet available on Linux" Classes="subtle" FontSize="11" /></StackPanel>
+              </Button>
+            </UniformGrid>
+            <TextBlock Classes="section" Text="TUNE THIS GAME" Margin="0,6,0,0" />
+            <UniformGrid Columns="3" ColumnSpacing="8" RowSpacing="8">
+              <Button Classes="tile" Content="Extras" IsEnabled="False" />
+              <Button Classes="tile" Content="DLSS / Streamline" IsEnabled="False" />
+              <Button Classes="tile" Content="Driver Settings" IsEnabled="False" />
+              <Button Classes="tile" Content="Neural Rendering" IsEnabled="False" />
+              <Button Classes="tile" Content="Experimental" IsEnabled="False" />
+              <Button x:Name="ManageTile" Classes="tile">
+                <StackPanel Spacing="3"><TextBlock Text="Management" FontWeight="SemiBold" />
+                  <TextBlock Text="Game folder and Proton prefix" Classes="subtle" FontSize="11" /></StackPanel>
+              </Button>
+            </UniformGrid>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Border Grid.Row="1" Background="{StaticResource RhiSidebar}"
+              BorderBrush="{StaticResource RhiLine}" BorderThickness="0,1,0,0" Padding="14,8,14,9">
+        <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+          <ListBox x:Name="GamePicker" Background="Transparent" Padding="0" SelectionMode="Single"
+                   AutomationProperties.Name="Installed Steam games"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.Resources>
+              <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="#122830" />
+              <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="#1E4858" />
+              <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#245264" />
+            </ListBox.Resources>
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="3" />
+                <Setter Property="Margin" Value="0,0,3,0" />
+                <Setter Property="CornerRadius" Value="8" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Classes="coverTile" Spacing="5">
+                  <Border Classes="cover" CornerRadius="7" ClipToBounds="True"
+                          Background="{StaticResource RhiCard}" BorderBrush="{StaticResource RhiLine}" BorderThickness="1">
+                    <Panel>
+                      <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="Bold"
+                                 Margin="8" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center"/>
+                      <Image Source="{Binding CoverPath, Converter={StaticResource CoverArt}}" Stretch="UniformToFill"/>
+                    </Panel>
+                  </Border>
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="11" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <WrapPanel ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
+              <TextBox x:Name="SearchBox" Width="200" Watermark="Filter games…" AutomationProperties.Name="Filter games" />
+              <ToggleButton x:Name="SortButton" Content="A–Z" AutomationProperties.Name="Reverse alphabetical sort" />
+              <Border Classes="badge" Padding="2" CornerRadius="7">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <RadioButton Classes="segment" x:Name="AllFilter" GroupName="Library" Content="All" IsChecked="True" />
+                  <RadioButton Classes="segment" x:Name="InstalledFilter" GroupName="Library" Content="Installed" />
+                  <RadioButton Classes="segment" GroupName="Library" Content="Favourites" IsEnabled="False" />
+                  <RadioButton Classes="segment" GroupName="Library" Content="Hidden" IsEnabled="False" />
+                </StackPanel>
+              </Border>
+            </WrapPanel>
+            <TextBlock Grid.Column="1" x:Name="GameCountText" Classes="subtle" VerticalAlignment="Center" FontSize="11"/>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <Grid Grid.RowSpan="2" x:Name="Drawer" IsVisible="False">
+        <Border x:Name="Scrim" Background="#78000000" />
+        <Border x:Name="DrawerSheet" Width="500" HorizontalAlignment="Right" Background="{StaticResource RhiCard}"
+                BorderBrush="{StaticResource RhiLine}" BorderThickness="1,0,0,0">
+          <Grid RowDefinitions="Auto,*" Margin="20,14">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,12">
+              <TextBlock x:Name="DrawerTitle" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <Button Grid.Column="1" x:Name="DrawerClose" Classes="chrome" Content="Close" />
+            </Grid>
+            <ScrollViewer Grid.Row="1" x:Name="DrawerScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Spacing="12" Width="{Binding #DrawerScroller.Viewport.Width}" HorizontalAlignment="Left">
+                <ComboBox x:Name="SourcePicker" HorizontalAlignment="Stretch" PlaceholderText="Choose a Steam source"
+                          AutomationProperties.Name="Steam source">
+                  <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+                <SelectableTextBlock x:Name="DrawerText" TextWrapping="Wrap" />
+                <StackPanel x:Name="ProfilePanel" IsVisible="False" Spacing="10">
+                  <TextBlock x:Name="ManagedState" Classes="subtle" />
+                  <TextBlock Classes="subtle" Text="Copy the current launch options from Steam. Leave this blank if Steam shows none. RHI never edits launch options." />
+                  <TextBox x:Name="CurrentOptions" AutomationProperties.Name="Current Steam launch options" MaxLength="4096" />
+                  <WrapPanel ItemSpacing="8" LineSpacing="6">
+                    <Button x:Name="PlanButton" Classes="chrome" Content="Review installation" />
+                    <Button x:Name="RestoreButton" Classes="chrome" Content="Review restoration" IsVisible="False" />
+                  </WrapPanel>
+                </StackPanel>
+                <StackPanel x:Name="ReviewPanel" IsVisible="False" Spacing="10">
+                  <Separator Background="{StaticResource RhiLine}" />
+                  <TextBlock x:Name="ReviewHeading" FontWeight="SemiBold" FontSize="16" />
+                  <SelectableTextBlock x:Name="ReviewText" TextWrapping="Wrap" />
+                  <TextBox x:Name="ProposedOptions" IsVisible="False" IsReadOnly="True" TextWrapping="Wrap"
+                           AutomationProperties.Name="Proposed Steam launch options" />
+                  <CheckBox x:Name="ConfirmCheck" IsVisible="False">
+                    <TextBlock x:Name="ConfirmLabel" TextWrapping="Wrap" />
+                  </CheckBox>
+                  <WrapPanel ItemSpacing="8" LineSpacing="6">
+                    <Button x:Name="ApplyButton" Classes="accent" IsEnabled="False" IsVisible="False" />
+                    <Button x:Name="CancelButton" Classes="chrome" Content="Close review" />
+                  </WrapPanel>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <Border Grid.Row="2" Padding="14,6" Background="{StaticResource RhiSidebar}"
+            BorderBrush="{StaticResource RhiLine}" BorderThickness="0,1,0,0">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBlock x:Name="Status" Text="Discovering Steam sources…" TextWrapping="Wrap" FontSize="11"
+                   AutomationProperties.LiveSetting="Polite" />
+        <TextBlock Grid.Column="1" Text="Single-player only · No active anti-cheat" Foreground="#D4A856" FontSize="11"/>
+        <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" x:Name="BusyBar" Height="3" IsIndeterminate="True" IsVisible="False" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

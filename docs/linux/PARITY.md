@@ -1,4 +1,4 @@
-# Matrice de parité Linux — révision S05
+# Matrice de parité Linux — révision S06
 
 Référence logicielle : **RHI-2.9.6.9** (`658c4b1971d9c3850eb62b607d89951c69eb1c68`).
 Catalogue de planification : [verrou versionné](../../catalog/manifest.lock.json), format 2.
@@ -7,12 +7,17 @@ Statuts : **partagé** = même implémentation ; **adapté et validé** = adapta
 
 | Fonction | Statut | Preuve / limite |
 |---|---|---|
-| Modèles, normalisation du catalogue, lecture PE et règles graphiques communes | partagé | `RHI.Core` ; tests communs S02 Linux/Windows. Le gate strict de planification n'est pas appliqué au cache WinUI ; Windows S05 reste à vérifier. |
+| Modèles, normalisation du catalogue, lecture PE et règles graphiques communes | partagé | `RHI.Core` ; tests communs S02 Linux/Windows. Le gate strict de planification n'est pas appliqué au cache WinUI ; CI Windows S05 verte. |
 | Steam natif : scan, plan ReShade DX11/DX12 en lecture seule | adapté et validé | Fixtures externes, profils x86/x64 selon le PE, refus explicites ; ne prouve pas le chargement. |
 | Snapshot de planification Linux, provenance et vérification de candidat | adapté et validé | Snapshot embarqué ; défaillances simulées, vérification distante explicite et aucun changement de fixture. Pas de changement du réseau/cache WinUI. |
 | Transactions de fichiers et reprise | adapté et validé | Fixtures, panne et reprise en second processus ; pas de test de coupure électrique. |
 | ReShade + RenoDX DX12 | adapté et validé | KCD II, GE-Proton11-18, RTX 5080 : installé, chargé et retiré ; qualité d'image et HDR **non testés**. |
 | ReShade + RenoDX DX11 jouable | non testé | Risk of Rain 2 : chargé et retiré, mais chargement du jeu bloqué à 1 %. Suivi reporté ; aucun nouvel essai S05. |
-| Flatpak, Avalonia, Heroic/Lutris, OptiScaler, Luma, DXVK, Vulkan, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
+| Bureau Avalonia et paquet x64 | adapté et validé | Installation/restauration comparées au CLI sur une fixture DX12 ; démarrage hors SDK sur NixOS et Debian 12/Xvfb. |
+| Interface upstream : mode Spotlight | adapté et validé | Barre d'outils, bannière, tuiles, carrousel et panneau latéral repris ; contrôles visuels et parcours du profil sur fixtures Debian 12/Xvfb. Pas de parité complète du mode. |
+| Interface upstream : Classic+, Tabs et actions WinUI non portées | non testé | Non implémentés dans le bureau S06 ; les contrôles correspondants sont signalés indisponibles. |
+| Découverte Steam Flatpak et diagnostic de volume | adapté et validé | Fixtures natives/Flatpak, accès hôte et sandbox séparés (réponses simulées) ; client Steam Flatpak réel **non testé**. |
+| Deck Desktop Mode / Game Mode | non testé | Aucun Deck utilisé. |
+| Heroic/Lutris, OptiScaler, Luma, DXVK, Vulkan, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
 | HDR de bout en bout | non testé | Le chargement et les événements de remplacement ne prouvent pas le signal. |
 | WinUI sous Linux, Xbox/Game Pass local, NVAPI/DRS Windows, jeux Linux natifs | non applicable | Hors périmètre ; WinUI reste validé sur Windows. |

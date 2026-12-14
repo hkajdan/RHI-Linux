@@ -14,6 +14,12 @@ var json = new JsonSerializerOptions
 
 try
 {
+    if (args is ["discover", "--json"])
+    {
+        Console.WriteLine(JsonSerializer.Serialize(await SteamDiscovery.DiscoverAsync(), json));
+        return 0;
+    }
+
     string? scanRoot = args switch
     {
         ["scan", "--steam-root", var root, "--json"] => root,
@@ -59,13 +65,15 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or A
 {
     var action = args.FirstOrDefault() switch
     {
-        "scan" => "Steam scan", "profile" => "Profile", "catalog" => "Catalog verification", _ => "Plan"
+        "scan" => "Steam scan", "discover" => "Steam discovery", "profile" => "Profile",
+        "catalog" => "Catalog verification", _ => "Plan"
     };
     Console.Error.WriteLine($"{action} failed: {ex.Message}");
     return 1;
 }
 
-Console.Error.WriteLine("Usage: scan --steam-root <path> --json");
+Console.Error.WriteLine("Usage: discover --json");
+Console.Error.WriteLine("       scan --steam-root <path> --json");
 Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --json");
 Console.Error.WriteLine("            [--catalog <file>] [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
 Console.Error.WriteLine("       catalog verify --lock <file> --json");

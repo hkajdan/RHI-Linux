@@ -10,6 +10,8 @@ on:
       - "RHI.Core/**"
       - "catalog/**"
       - "Directory.Build.props"
+      - "RHI.Linux.Desktop/**"
+      - "tools/package-linux.sh"
       - "tools/test-linux-scan.py"
       - ".github/workflows/ci-linux.yml"
   pull_request:
@@ -21,6 +23,8 @@ on:
       - "RHI.Core/**"
       - "catalog/**"
       - "Directory.Build.props"
+      - "RHI.Linux.Desktop/**"
+      - "tools/package-linux.sh"
       - "tools/test-linux-scan.py"
       - ".github/workflows/ci-linux.yml"
 
@@ -47,7 +51,10 @@ jobs:
       - name: Build Linux CLI
         run: dotnet build RHI.Linux.Cli/RHI.Linux.Cli.csproj --verbosity minimal
 
-      - name: Run Linux scanner unit tests
+      - name: Build Avalonia desktop
+        run: dotnet build RHI.Linux.Desktop/RHI.Linux.Desktop.csproj --verbosity minimal
+
+      - name: Run Linux unit tests
         run: dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj --verbosity minimal
 
       - name: Check scan and plan against read-only fixtures

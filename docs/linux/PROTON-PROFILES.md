@@ -1,6 +1,6 @@
 # S04 — ReShade + RenoDX pour Steam/Proton
 
-Profils expérimentaux, uniquement en solo, sans anti-cheat actif. **Chargement DX12 confirmé sur Kingdom Come: Deliverance II ; profils DX11 et FFVII validés sur fixtures seulement.** Rien ne modifie les options Steam ou un préfixe automatiquement.
+Profils expérimentaux, uniquement en solo, sans anti-cheat actif. **Chargement DX12 confirmé sur Kingdom Come: Deliverance II. Chargement DX11 confirmé sur Risk of Rain 2, mais le jeu est bloqué avant le menu avec les mods.** Far Cry 3 et FFVII sont validés sur fixtures seulement. Rien ne modifie les options Steam ou un préfixe automatiquement.
 
 | Jeu (AppID) | Profil | Exécutable attendu | Fichiers placés à côté |
 |---|---|---|---|
@@ -42,7 +42,9 @@ Codes de sortie : `0` succès, `1` erreur d'artefact/système, `2` arguments inv
 
 ## Validation réelle
 
-**Kingdom Come: Deliverance II — DX12/x64, GE-Proton11-18, RTX 5080 (pilote Linux 620.85.02).** ReShade `6.9.0.2243` s'est initialisé via `dxgi.dll` ; le log atteste le chargement de `renodx-kingdomcome2.addon64`, l'enregistrement de RenoDX `0.2026.1112.413` et des remplacements de pipelines D3D12. Après fermeture du jeu par l'utilisateur, l'option Steam temporaire a été retirée et les deux DLL désinstallées. La comparaison du dossier cible ne détecte aucun fichier initial perdu ou modifié ; seul `ReShade.log`, généré par l'essai, a été laissé comme preuve. Rendu et HDR non confirmés. Un essai DX11 réel reste dû.
+**Kingdom Come: Deliverance II — DX12/x64, GE-Proton11-18, RTX 5080 (pilote Linux 620.85.02).** ReShade `6.9.0.2243` s'est initialisé via `dxgi.dll` ; le log atteste le chargement de `renodx-kingdomcome2.addon64`, l'enregistrement de RenoDX `0.2026.1112.413` et des remplacements de pipelines D3D12. Après fermeture du jeu par l'utilisateur, l'option Steam temporaire a été retirée et les deux DLL désinstallées. La comparaison du dossier cible ne détecte aucun fichier initial perdu ou modifié ; seul `ReShade.log`, généré par l'essai, a été laissé comme preuve. Rendu et HDR non confirmés.
+
+**Risk of Rain 2 — DX11/x64, GE-Proton 11-18, RTX 5080 (pilote 620.85.02).** Unity a créé un périphérique Direct3D 11 (feature level 11.1), et le journal montre ReShade `6.9.0.2243` et RenoDX Unity `0.2026.1210.26` chargés. L'écran est toutefois resté à 1 % avec le profil, tandis que le témoin sans mod en DX11 a atteint la cinématique. Les deux DLL ont été retirées et les options Steam remises à vide. Le jeu a généré des fichiers au lancement, et le témoin a régénéré `ConVarNames.txt` ; on ne les a pas écrasés ni effacés. Cette combinaison ne doit pas être présentée comme jouable : il reste à isoler ReShade de l'add-on ou à valider un autre jeu DX11.
 
 Après accord sur les jeux, leurs chemins et les écritures, valider un jeu à la fois :
 

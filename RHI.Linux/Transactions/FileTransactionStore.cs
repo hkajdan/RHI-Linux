@@ -14,6 +14,7 @@ public sealed record TransactionScope(string InstallationDirectory, string? Pref
 // Null means the target must not exist, even if it already contains the intended payload.
 public sealed record TransactionFile(string Name, byte[] Payload, string? ExpectedSha256 = null);
 public sealed record FileTransactionPlan(TransactionScope Scope, IReadOnlyList<TransactionFile> Files);
+internal sealed record PreparedTransactionFile(string Name, int Length, string Sha256, Func<Stream> Open, string? ExpectedSha256 = null);
 public enum TransactionPhase { Applying, Installed, Restoring, Removed }
 public sealed record TransactionOwnership(string Name, string? OriginalSha256, string InstalledSha256);
 public sealed record TransactionInventory(string Id, TransactionPhase Phase, int CompletedSteps, bool StepPending,
@@ -24,15 +25,18 @@ public sealed class TransactionBusyException(string message) : TransactionRefuse
 
 internal enum TransactionCheckpoint { Locked, JournalStaged, CopyUnderway, Staged, TargetChanged }
 
-/// <summary>Fixture-sized S03 transaction engine. Does not resolve Steam paths or choose mods.</summary>
+/// <summary>Journaled transactions over verified local content. Does not resolve Steam paths or choose mods.</summary>
 public sealed class FileTransactionStore
 {
-    private const int Version = 1;
+    private const int LegacyVersion = 1, Version = 2;
     private const int MaxFiles = 32;
-    private const int MaxFileBytes = 8 * 1024 * 1024;
-    private const int MaxImageBytes = 16 * 1024 * 1024;
-    private const int MaxJournalBytes = 24 * 1024 * 1024;
+    private const int LegacyMaxFileBytes = 8 * 1024 * 1024;
+    private const int LegacyMaxImageBytes = 16 * 1024 * 1024;
+    internal const int MaxFileBytes = 192 * 1024 * 1024;
+    private const int MaxImageBytes = 384 * 1024 * 1024;
+    private const int MaxJournalBytes = 24 * 1024 * 1024; // includes old inline v1 journals
     private const int PrivateFileMode = 0x180;
+    private const int BlobMode = 0x100; // 0400
     private const string StagePrefix = ".rhi-s03-";
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -43,7 +47,15 @@ public sealed class FileTransactionStore
     private readonly string stateDirectory;
     private readonly Action<TransactionCheckpoint, TransactionPhase>? checkpoint;
 
-    private sealed record Entry(string Name, FileImage? Before, FileImage After);
+    private sealed record StoredImage(string Sha256, int Mode,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Length = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? Bytes = null)
+    {
+        [JsonIgnore] public FileFingerprint Fingerprint => new(Sha256, Mode, Length ?? Bytes!.Length);
+        public static StoredImage From(FileFingerprint file) => new(file.Sha256, file.Mode, file.Length);
+    }
+
+    private sealed record Entry(string Name, StoredImage? Before, StoredImage After);
     private sealed record Journal(int Format, string Id, string Installation, string? Prefix, TransactionPhase Phase,
         int Progress, bool Pending, Entry[] Files);
 
@@ -57,8 +69,22 @@ public sealed class FileTransactionStore
 
     public TransactionResult Apply(FileTransactionPlan plan)
     {
-        var requested = SnapshotPlan(plan.Files);
-        return Locked(plan.Scope, (game, state, key, prefix) =>
+        if (plan.Files.Count is < 1 or > MaxFiles || plan.Files.Any(file => file.Payload.Length > MaxFileBytes)
+            || plan.Files.Sum(file => (long)file.Payload.Length) > MaxImageBytes)
+            throw new TransactionRefusedException("Invalid file count or payload budget.");
+        var files = plan.Files.Select(file =>
+        {
+            byte[] copy = file.Payload.ToArray();
+            return new PreparedTransactionFile(file.Name, copy.Length, FileImage.Hash(copy),
+                () => new MemoryStream(copy, writable: false), file.ExpectedSha256);
+        }).ToArray();
+        return ApplyPrepared(plan.Scope, files);
+    }
+
+    internal TransactionResult ApplyPrepared(TransactionScope scope, IReadOnlyList<PreparedTransactionFile> files)
+    {
+        var requested = NormalizePlan(files);
+        return Locked(scope, (game, state, key, prefix) =>
         {
             var current = Load(state, key, prefix);
             if (current is { Phase: not TransactionPhase.Removed })
@@ -72,13 +98,24 @@ public sealed class FileTransactionStore
             long imageBytes = 0;
             foreach (var file in requested)
             {
-                var before = game.Read(file.Name, MaxFileBytes, gameTarget: true);
+                var before = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
                 if (before?.Sha256 != file.ExpectedSha256)
                     throw new TransactionRefusedException($"'{file.Name}' is foreign or does not match the approved fingerprint.");
-                imageBytes += file.Payload.Length + (before?.Bytes.Length ?? 0);
+                imageBytes += file.Length + (before?.Length ?? 0);
                 if (imageBytes > MaxImageBytes)
-                    throw new TransactionRefusedException("The plan exceeds the S03 backup and payload budget.");
-                entries.Add(new(file.Name, before, FileImage.Create(file.Payload, before?.Mode ?? PrivateFileMode)));
+                    throw new TransactionRefusedException("The plan exceeds the transaction backup and payload budget.");
+                entries.Add(new(file.Name, before is null ? null : StoredImage.From(before),
+                    new(file.Sha256, before?.Mode ?? PrivateFileMode, file.Length)));
+            }
+
+            // Save and sync all payloads and backups before publishing ownership or touching a target.
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry.Before is { } backup)
+                    PersistBlob(state, backup, () => game.OpenReadable(entry.Name, MaxFileBytes, true,
+                        out _, out _) ?? throw Conflict(entry.Name));
+                PersistBlob(state, entry.After, requested[i].Open);
             }
             var journal = new Journal(Version, Guid.NewGuid().ToString("N"), key, prefix,
                 TransactionPhase.Applying, 0, false, entries.ToArray());
@@ -106,6 +143,7 @@ public sealed class FileTransactionStore
             return Advance(game, state, key, journal);
 
         CheckAll(game, journal);
+        RequireBlobs(state, journal, restoring: true);
         journal = journal with { Phase = TransactionPhase.Restoring, Progress = 0 };
         Save(state, key, journal);
         return Advance(game, state, key, journal);
@@ -130,6 +168,7 @@ public sealed class FileTransactionStore
             return new(false, ToInventory(journal));
 
         bool restoring = journal.Phase == TransactionPhase.Restoring;
+        RequireBlobs(state, journal, restoring);
         while (journal.Progress < journal.Files.Length)
         {
             int position = restoring ? journal.Files.Length - 1 - journal.Progress : journal.Progress;
@@ -137,29 +176,30 @@ public sealed class FileTransactionStore
             var from = restoring ? file.After : file.Before;
             var to = restoring ? file.Before : file.After;
             string stage = $"{StagePrefix}{journal.Id}-{position}-{(restoring ? "restore" : "apply")}";
-            var observed = game.Read(file.Name, MaxFileBytes, gameTarget: true);
-            if (!FileImage.Same(observed, from) && !(journal.Pending && FileImage.Same(observed, to)))
+            var observed = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
+            if (observed != from?.Fingerprint && !(journal.Pending && (observed == to?.Fingerprint)))
                 throw Conflict(file.Name);
             if (!journal.Pending)
             {
-                if (game.Read(stage, MaxFileBytes) is not null)
+                if (game.Fingerprint(stage, MaxFileBytes) is not null)
                     throw new TransactionRefusedException($"Unexpected staging file '{stage}'.");
                 journal = journal with { Pending = true };
                 Save(state, key, journal);
             }
-            if (!FileImage.Same(observed, to))
+            if (observed != to?.Fingerprint)
             {
-                game.Set(file.Name, from, to, stage, MaxFileBytes, gameTarget: true,
+                game.Set(file.Name, from?.Fingerprint, to?.Fingerprint, to is null ? null : () => OpenImage(state, to),
+                    stage, MaxFileBytes, gameTarget: true,
                     midCopy: () => checkpoint?.Invoke(TransactionCheckpoint.CopyUnderway, journal.Phase),
                     afterStaging: () => checkpoint?.Invoke(TransactionCheckpoint.Staged, journal.Phase));
                 checkpoint?.Invoke(TransactionCheckpoint.TargetChanged, journal.Phase);
             }
             else
             {
-                if (game.Read(stage, MaxFileBytes) is not null)
+                if (game.Fingerprint(stage, MaxFileBytes) is not null)
                     throw new TransactionRefusedException($"Unexpected staging file '{stage}'.");
                 // A restart may observe a rename/unlink performed before its directory was synced.
-                if (!FileImage.Same(from, to))
+                if (from?.Fingerprint != to?.Fingerprint)
                     game.SyncChanges();
             }
 
@@ -181,9 +221,9 @@ public sealed class FileTransactionStore
             int step = restoring ? journal.Files.Length - 1 - position : position;
             var from = restoring ? file.After : file.Before;
             var to = restoring ? file.Before : file.After;
-            var observed = game.Read(file.Name, MaxFileBytes, gameTarget: true);
-            if (!FileImage.Same(observed, step < journal.Progress ? to : from)
-                && !(step == journal.Progress && journal.Pending && FileImage.Same(observed, to)))
+            var observed = game.Fingerprint(file.Name, MaxFileBytes, gameTarget: true);
+            if (observed != (step < journal.Progress ? to : from)?.Fingerprint
+                && !(step == journal.Progress && journal.Pending && (observed == to?.Fingerprint)))
                 throw Conflict(file.Name);
         }
     }
@@ -260,8 +300,9 @@ public sealed class FileTransactionStore
     {
         if (old.Phase == TransactionPhase.Removed)
             return next.Phase == TransactionPhase.Applying && next.Progress == 0 && !next.Pending && old.Id != next.Id;
-        if (old.Id != next.Id || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
-            e.First.Name != e.Second.Name || !FileImage.Same(e.First.Before, e.Second.Before) || !FileImage.Same(e.First.After, e.Second.After)))
+        if (old.Id != next.Id || old.Format != next.Format || old.Files.Length != next.Files.Length || old.Files.Zip(next.Files).Any(e =>
+            e.First.Name != e.Second.Name || e.First.Before?.Fingerprint != e.Second.Before?.Fingerprint
+            || e.First.After.Fingerprint != e.Second.After.Fingerprint))
             return false;
         return (old.Phase, next.Phase) switch
         {
@@ -279,7 +320,7 @@ public sealed class FileTransactionStore
         Journal? journal;
         try { journal = JsonSerializer.Deserialize<Journal>(image.Bytes, Json); }
         catch (JsonException) { throw new TransactionRefusedException("The transaction journal is invalid; backups have been retained."); }
-        if (journal is null || journal.Format != Version || !Guid.TryParseExact(journal.Id, "N", out _)
+        if (journal is null || journal.Format is not (LegacyVersion or Version) || !Guid.TryParseExact(journal.Id, "N", out _)
             || journal.Installation != key || journal.Prefix != prefix || !Enum.IsDefined(journal.Phase)
             || journal.Files is not { Length: > 0 and <= MaxFiles } || journal.Progress < 0 || journal.Progress > journal.Files.Length
             || journal.Pending && journal.Progress == journal.Files.Length
@@ -290,47 +331,94 @@ public sealed class FileTransactionStore
         long length = 0;
         foreach (var file in journal.Files)
         {
-            if (file is null || !ValidName(file.Name) || !names.Add(file.Name) || !ValidImage(file.After)
-                || file.Before is not null && !ValidImage(file.Before))
+            if (file is null || !ValidName(file.Name) || !names.Add(file.Name) || !ValidImage(file.After, journal.Format)
+                || file.Before is not null && !ValidImage(file.Before, journal.Format))
                 throw new TransactionRefusedException("A journal entry or backup is invalid; backups have been retained.");
-            length += file.After.Bytes.Length + (file.Before?.Bytes.Length ?? 0);
+            length += file.After.Fingerprint.Length + (file.Before?.Fingerprint.Length ?? 0);
         }
-        if (length > MaxImageBytes)
-            throw new TransactionRefusedException("The journal exceeds the S03 backup and payload budget.");
+        if (length > (journal.Format == LegacyVersion ? LegacyMaxImageBytes : MaxImageBytes))
+            throw new TransactionRefusedException("The journal exceeds the transaction backup and payload budget.");
         return journal;
     }
 
-    private static bool ValidImage(FileImage? image) => image?.Bytes is { Length: <= MaxFileBytes } bytes
-        && image.Mode is >= 0 and <= 0x1ff && FileImage.Hash(bytes) == image.Sha256;
+    private static bool ValidImage(StoredImage? image, int format)
+    {
+        if (image is null || image.Mode is < 0 or > 0x1ff || !IsSha(image.Sha256))
+            return false;
+        return format == LegacyVersion
+            ? image.Length is null && image.Bytes is { Length: <= LegacyMaxFileBytes } bytes && FileImage.Hash(bytes) == image.Sha256
+            : image.Bytes is null && image.Length is >= 0 and <= MaxFileBytes;
+    }
 
-    private static TransactionFile[] SnapshotPlan(IReadOnlyList<TransactionFile> files)
+    private static string BlobName(string hash) => $"blob-{hash}";
+    private static FileFingerprint BlobFingerprint(StoredImage image) => image.Fingerprint with { Mode = BlobMode };
+
+    private static void PersistBlob(LinuxTransactionDirectory state, StoredImage image, Func<Stream> open)
+    {
+        string name = BlobName(image.Sha256);
+        using var locked = state.Lock("lock-" + name);
+        var expected = BlobFingerprint(image);
+        if (state.Fingerprint(name, MaxFileBytes) is { } existing)
+        {
+            if (existing != expected)
+                throw new TransactionRefusedException($"Stored image '{name}' is corrupt; it has been retained.");
+            return;
+        }
+        state.Set(name, null, expected, open, StagePrefix + name, MaxFileBytes);
+    }
+
+    private static void RequireBlobs(LinuxTransactionDirectory state, Journal journal, bool restoring)
+    {
+        if (journal.Format == LegacyVersion)
+            return;
+        var required = journal.Files.SelectMany(entry => restoring ? new[] { entry.Before } : [entry.Before, entry.After])
+            .OfType<StoredImage>().DistinctBy(image => (image.Sha256, image.Length));
+        foreach (var image in required)
+            if (state.Fingerprint(BlobName(image.Sha256), MaxFileBytes) != BlobFingerprint(image))
+                throw new TransactionRefusedException($"Required stored image '{image.Sha256}' is missing or corrupt; the journal has been retained.");
+    }
+
+    private static Stream OpenImage(LinuxTransactionDirectory state, StoredImage image)
+    {
+        if (image.Bytes is { } bytes)
+            return new MemoryStream(bytes, writable: false);
+        return state.OpenReadable(BlobName(image.Sha256), MaxFileBytes, false, out _, out _)
+            ?? throw new TransactionRefusedException($"Required stored image '{image.Sha256}' is missing.");
+    }
+
+    private static PreparedTransactionFile[] NormalizePlan(IReadOnlyList<PreparedTransactionFile> files)
     {
         if (files.Count is < 1 or > MaxFiles)
             throw new TransactionRefusedException($"A plan must contain 1 to {MaxFiles} files.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var copy = new List<PreparedTransactionFile>();
         long length = 0;
-        var copy = new List<TransactionFile>();
         foreach (var file in files)
         {
-            if (!ValidName(file.Name) || !names.Add(file.Name) || file.Payload.Length > MaxFileBytes
-                || file.ExpectedSha256 is { } hash && (hash.Length != 64 || !hash.All(Uri.IsHexDigit)))
+            var expected = file.ExpectedSha256?.ToLowerInvariant();
+            if (!ValidName(file.Name) || !names.Add(file.Name) || file.Length is < 0 or > MaxFileBytes
+                || !IsSha(file.Sha256) || expected is not null && !IsSha(expected))
                 throw new TransactionRefusedException("Invalid file name, collision, file size or SHA-256 in the plan.");
-            length += file.Payload.Length;
+            length += file.Length;
             if (length > MaxImageBytes)
-                throw new TransactionRefusedException("The plan exceeds the S03 payload budget.");
-            copy.Add(new(file.Name, file.Payload.ToArray(), file.ExpectedSha256?.ToLowerInvariant()));
+                throw new TransactionRefusedException("The plan exceeds the transaction payload budget.");
+            copy.Add(file with { ExpectedSha256 = expected });
         }
         return copy.OrderBy(file => file.Name, StringComparer.Ordinal).ToArray();
     }
+
+    private static bool IsSha(string? value) => value is { Length: 64 }
+        && value.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static bool ValidName(string? name) => name is not null && ModPlanRules.IsSimpleFileName(name)
         && Encoding.UTF8.GetByteCount(name) <= 200 && name.IndexOfAny(['*', '?', '"', '<', '>', '|']) < 0
         && !name.EndsWith(' ') && !name.EndsWith('.') && !name.StartsWith(StagePrefix, StringComparison.OrdinalIgnoreCase);
 
-    private static bool SamePlan(Entry[] entries, TransactionFile[] requested) => entries.Length == requested.Length
+    private static bool SamePlan(Entry[] entries, PreparedTransactionFile[] requested) => entries.Length == requested.Length
         && entries.Zip(requested).All(pair => pair.First.Name == pair.Second.Name
             && pair.First.Before?.Sha256 == pair.Second.ExpectedSha256
-            && pair.First.After.Sha256 == FileImage.Hash(pair.Second.Payload));
+            && pair.First.After.Fingerprint.Length == pair.Second.Length
+            && pair.First.After.Sha256 == pair.Second.Sha256);
 
     private static TransactionInventory ToInventory(Journal journal) => new(journal.Id, journal.Phase, journal.Progress,
         journal.Pending, journal.Files.Select(file => new TransactionOwnership(file.Name, file.Before?.Sha256, file.After.Sha256)).ToArray());

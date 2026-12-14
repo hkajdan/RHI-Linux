@@ -5,11 +5,13 @@ using Microsoft.Win32.SafeHandles;
 
 namespace RHI.Linux.Transactions;
 
+internal sealed record FileFingerprint(string Sha256, int Mode, int Length);
+
 internal sealed record FileImage(byte[] Bytes, string Sha256, int Mode)
 {
+    public FileFingerprint Fingerprint => new(Sha256, Mode, Bytes.Length);
     public static FileImage Create(byte[] bytes, int mode) => new(bytes, Hash(bytes), mode);
     public static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
-    public static bool Same(FileImage? a, FileImage? b) => a?.Sha256 == b?.Sha256 && a?.Mode == b?.Mode;
 }
 
 // Linux x64 UAPI. All game and journal operations use an already-open directory descriptor.
@@ -122,10 +124,10 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         catch { readable.Dispose(); throw; }
     }
 
-    public FileImage? Read(string name, int maximumBytes, bool gameTarget = false)
+    internal FileStream? OpenReadable(string name, int maximumBytes, bool gameTarget, out int mode, out int length)
     {
-        if (gameTarget && Directory.EnumerateFileSystemEntries(ProcPath(handle))
-            .Select(Path.GetFileName).Any(actual => !StringComparer.Ordinal.Equals(actual, name)
+        mode = length = 0;
+        if (gameTarget && Names().Any(actual => !StringComparer.Ordinal.Equals(actual, name)
                 && StringComparer.OrdinalIgnoreCase.Equals(actual, name)))
             throw new TransactionRefusedException($"Case-insensitive collision with '{name}'.");
 
@@ -138,24 +140,48 @@ internal sealed class LinuxTransactionDirectory : IDisposable
         var info = Stat(entry);
         RequireRegular(info, name);
         if (info.Size > (ulong)maximumBytes)
-            throw new TransactionRefusedException($"File '{name}' exceeds the S03 size limit.");
-        using var readable = OpenFd(AtCurrentDirectory, ProcPath(entry), CloseOnExec);
-        using var stream = new FileStream(readable, FileAccess.Read);
-        if (gameTarget && flistxattr(Fd(readable), IntPtr.Zero, UIntPtr.Zero) != 0)
-            throw new TransactionRefusedException($"Extended attributes on '{name}' cannot be backed up by S03.");
-        byte[] bytes = new byte[(int)info.Size];
+            throw new TransactionRefusedException($"File '{name}' exceeds the transaction size limit.");
+        var readable = OpenFd(AtCurrentDirectory, ProcPath(entry), CloseOnExec);
+        try
+        {
+            if (gameTarget && flistxattr(Fd(readable), IntPtr.Zero, UIntPtr.Zero) != 0)
+                throw new TransactionRefusedException($"Extended attributes on '{name}' cannot be backed up.");
+            mode = info.Mode & 0x1ff;
+            length = (int)info.Size;
+            return new FileStream(readable, FileAccess.Read);
+        }
+        catch { readable.Dispose(); throw; }
+    }
+
+    public FileImage? Read(string name, int maximumBytes)
+    {
+        using var stream = OpenReadable(name, maximumBytes, false, out int mode, out int length);
+        if (stream is null)
+            return null;
+        byte[] bytes = new byte[length];
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1)
             throw new TransactionRefusedException($"File '{name}' changed while being read.");
-        return FileImage.Create(bytes, info.Mode & 0x1ff);
+        return FileImage.Create(bytes, mode);
     }
 
-    public void Set(string name, FileImage? before, FileImage? after, string stage, int maximumBytes,
-        bool gameTarget = false, Action? midCopy = null, Action? afterStaging = null)
+    internal FileFingerprint? Fingerprint(string name, int maximumBytes, bool gameTarget = false)
+    {
+        using var stream = OpenReadable(name, maximumBytes, gameTarget, out int mode, out int length);
+        return stream is null ? null : new(Transfer(stream, Stream.Null, length, name), mode, length);
+    }
+
+    public void Set(string name, FileImage? before, FileImage after, string stage, int maximumBytes,
+        Action? afterStaging = null) =>
+        Set(name, before?.Fingerprint, after.Fingerprint, () => new MemoryStream(after.Bytes, writable: false),
+            stage, maximumBytes, afterStaging: afterStaging);
+
+    internal void Set(string name, FileFingerprint? before, FileFingerprint? after, Func<Stream>? source,
+        string stage, int maximumBytes, bool gameTarget = false, Action? midCopy = null, Action? afterStaging = null)
     {
         void VerifyBefore()
         {
-            if (!FileImage.Same(before, Read(name, maximumBytes, gameTarget)))
+            if (before != Fingerprint(name, maximumBytes, gameTarget))
                 throw new TransactionRefusedException($"File '{name}' was modified outside the transaction.");
         }
 
@@ -165,10 +191,10 @@ internal sealed class LinuxTransactionDirectory : IDisposable
             if (unlinkat(Fd(handle), name, 0) < 0)
                 throw Error("remove file", name);
         }
-        else if (Read(stage, maximumBytes) is { } staged)
+        else if (Fingerprint(stage, maximumBytes) is { } staged)
         {
             // Recovery after a crash between linking a complete inode and renaming it.
-            if (before is null || !FileImage.Same(staged, after))
+            if (before is null || staged != after)
                 throw new TransactionRefusedException($"Unrecognized staging file '{stage}'.");
             VerifyBefore();
             Replace(stage, name);
@@ -178,10 +204,9 @@ internal sealed class LinuxTransactionDirectory : IDisposable
             // The inode is invisible during copy; a killed process cannot leave a partial target.
             using var temporary = OpenFd(Fd(handle), ".", TempFile | CloseOnExec | 2, OwnerOnly);
             using var stream = new FileStream(temporary, FileAccess.Write);
-            int half = after.Bytes.Length / 2;
-            stream.Write(after.Bytes.AsSpan(0, half));
-            midCopy?.Invoke();
-            stream.Write(after.Bytes.AsSpan(half));
+            using var input = source!();
+            if (Transfer(input, stream, after.Length, name, midCopy) != after.Sha256)
+                throw new TransactionRefusedException($"Source image for '{name}' does not match the journal.");
             if (fchmod(Fd(temporary), (uint)after.Mode) < 0)
                 throw Error("set file mode", name);
             stream.Flush(flushToDisk: true);
@@ -195,12 +220,42 @@ internal sealed class LinuxTransactionDirectory : IDisposable
             {
                 afterStaging?.Invoke();
                 VerifyBefore();
-                if (!FileImage.Same(Read(stage, maximumBytes), after))
+                if (Fingerprint(stage, maximumBytes) != after)
                     throw new TransactionRefusedException($"Staging file '{stage}' was modified outside the transaction.");
                 Replace(stage, name);
             }
         }
         SyncChanges();
+    }
+
+    private static string Transfer(Stream input, Stream output, int length, string name, Action? midpoint = null)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try
+        {
+            Copy(length / 2);
+            midpoint?.Invoke();
+            Copy(length - length / 2);
+            if (input.ReadByte() != -1)
+                throw new TransactionRefusedException($"File '{name}' grew during the transfer.");
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+
+        void Copy(int remaining)
+        {
+            while (remaining > 0)
+            {
+                int count = Math.Min(remaining, buffer.Length);
+                int read = input.Read(buffer, 0, count);
+                if (read == 0)
+                    throw new TransactionRefusedException($"File '{name}' was truncated during the transfer.");
+                hash.AppendData(buffer.AsSpan(0, read));
+                output.Write(buffer, 0, read);
+                remaining -= read;
+            }
+        }
     }
 
     public void SyncChanges() => Sync(handle);

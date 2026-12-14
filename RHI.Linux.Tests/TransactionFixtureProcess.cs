@@ -3,7 +3,7 @@ using RHI.Linux.Transactions;
 
 namespace RHI.Linux.Tests;
 
-// Entry point of the test assembly only; the user-facing CLI remains read-only.
+// Fault injection entry point of the test assembly only.
 internal static class TransactionFixtureProcess
 {
     internal static TransactionScope Scope(string fixture) =>
@@ -15,11 +15,17 @@ internal static class TransactionFixtureProcess
     internal static readonly byte[] Payload = Enumerable.Repeat((byte)0xab, 128 * 1024).ToArray();
     internal static FileTransactionPlan Plan(string fixture) =>
         new(Scope(fixture), [new("original.dll", Payload, Hash(Original)), new("proxy.dll", [1, 2, 3])]);
+    internal static byte[] LargePayload()
+    {
+        var bytes = new byte[12 * 1024 * 1024];
+        Array.Fill(bytes, (byte)0xab);
+        return bytes;
+    }
 
     public static int Main(string[] args)
     {
         if (args is not ["transaction-fixture", var supplied, var command, var pause]
-            || command is not ("apply" or "resume" or "remove")
+            || command is not ("apply" or "apply-large" or "resume" or "remove")
             || !OperatingSystem.IsLinux())
             return 2;
         var fixture = Path.TrimEndingDirectorySeparator(Path.GetFullPath(supplied));
@@ -42,6 +48,7 @@ internal static class TransactionFixtureProcess
             var result = command switch
             {
                 "apply" => store.Apply(Plan(fixture)),
+                "apply-large" => store.Apply(new(Scope(fixture), [new("original.dll", LargePayload(), Hash(Original))])),
                 "resume" => store.Resume(Scope(fixture)),
                 _ => store.Remove(Scope(fixture))
             };

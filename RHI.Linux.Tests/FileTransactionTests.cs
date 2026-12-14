@@ -53,6 +53,66 @@ public sealed class FileTransactionTests : IDisposable
     }
 
     [Fact]
+    public async Task ResumesLargePayloadFromBinaryStoreAfterInterruption()
+    {
+        await KillAt("apply-large", "CopyUnderway");
+        Assert.Equal(Original, File.ReadAllBytes(Target("original.dll")));
+        var payload = LargePayload();
+        var digest = Hash(payload);
+        var journal = Assert.Single(Directory.GetFiles(State(fixture), "journal-*.json"));
+        Assert.InRange(new FileInfo(journal).Length, 1, 2048);
+        Assert.Equal(payload.Length, new FileInfo(Path.Combine(State(fixture), "blob-" + digest)).Length);
+        await FinishInChild("resume", TransactionPhase.Installed);
+        Assert.Equal(digest, Hash(File.ReadAllBytes(Target("original.dll"))));
+        Assert.False(Store.Apply(new(Scope(fixture), [new("original.dll", payload, Hash(Original))])).Changed);
+        await FinishInChild("remove", TransactionPhase.Removed);
+        Assert.Equal(Original, File.ReadAllBytes(Target("original.dll")));
+    }
+
+    [Fact]
+    public void RefusesARollbackWithACorruptBackupBeforeTouchingInstalledFiles()
+    {
+        var plan = Plan(fixture);
+        Store.Apply(plan);
+        string backup = Path.Combine(State(fixture), "blob-" + Hash(Original));
+        File.SetUnixFileMode(backup, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        File.WriteAllBytes(backup, [4, 5, 6, 7]);
+        File.SetUnixFileMode(backup, UnixFileMode.UserRead);
+
+        Assert.Throws<TransactionRefusedException>(() => Store.Remove(plan.Scope));
+        Assert.Equal(TransactionPhase.Installed, Store.Inventory(plan.Scope)!.Phase);
+        Assert.Equal(Payload, File.ReadAllBytes(Target("original.dll")));
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Target("proxy.dll")));
+        Assert.Equal(new byte[] { 4, 5, 6, 7 }, File.ReadAllBytes(backup));
+    }
+
+    [Fact]
+    public void RestoresLegacyInlineJournalWithoutDependingOnBlobFiles()
+    {
+        var plan = Plan(fixture);
+        Store.Apply(plan);
+        string path = Assert.Single(Directory.GetFiles(State(fixture), "journal-*.json"));
+        var old = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        old["Format"] = 1;
+        foreach (var entry in old["Files"]!.AsArray())
+            foreach (var name in new[] { "Before", "After" })
+                if (entry![name] is { } image)
+                {
+                    var digest = image["Sha256"]!.GetValue<string>();
+                    image["Bytes"] = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(State(fixture), "blob-" + digest)));
+                    image.AsObject().Remove("Length");
+                }
+        File.WriteAllText(path, old.ToJsonString());
+        foreach (var blob in Directory.GetFiles(State(fixture), "blob-*"))
+            File.Delete(blob);
+
+        Assert.Equal(TransactionPhase.Removed, Store.Remove(plan.Scope).Inventory.Phase);
+        Assert.Equal(Original, File.ReadAllBytes(Target("original.dll")));
+        Assert.False(File.Exists(Target("proxy.dll")));
+        Assert.Equal(1, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!["Format"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void RefusesForeignBytesEvenWhenTheyMatchPayloadOrAnExplicitHashIsOutdated()
     {
         File.WriteAllBytes(Target("proxy.dll"), [1, 2, 3]);

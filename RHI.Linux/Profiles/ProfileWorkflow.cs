@@ -11,6 +11,8 @@ public sealed record ProfilePreview(uint AppId, string Game, string Executable, 
     string Prefix, SteamOptionChange SteamOptions, IReadOnlyList<ProfileFile> Files,
     IReadOnlyList<string> OccupiedTargets, IReadOnlyList<string> OtherCollisions, IReadOnlyList<string> Risks);
 public sealed record ProfileAssetCheck(uint AppId, string ReShadeVersion, string InstallerSha256, IReadOnlyList<ProfileFile> Files);
+public enum SteamDispatchStatus { HandlerExited, HandlerStillRunning }
+public sealed record ProfileLaunch(Uri SteamUri, SteamDispatchStatus DispatchStatus);
 
 public sealed class ProfileWorkflow
 {
@@ -30,7 +32,7 @@ public sealed class ProfileWorkflow
     private readonly FileTransactionStore store;
     private readonly Func<uint, RenoDxProfile> select;
     private readonly Func<RenoDxProfile, CancellationToken, Task<VerifiedProfileArtifacts>> fetch;
-    private readonly Func<Uri, CancellationToken, Task> launch;
+    private readonly Func<Uri, CancellationToken, Task<SteamDispatchStatus>> launch;
 
     private sealed record Resolved(RenoDxProfile Profile, TransactionScope Scope, ProfilePreview Preview,
         IReadOnlyList<string> ExistingConfig);
@@ -39,7 +41,7 @@ public sealed class ProfileWorkflow
 
     internal ProfileWorkflow(FileTransactionStore store, Func<uint, RenoDxProfile> select,
         Func<RenoDxProfile, CancellationToken, Task<VerifiedProfileArtifacts>> fetch,
-        Func<Uri, CancellationToken, Task> launch) =>
+        Func<Uri, CancellationToken, Task<SteamDispatchStatus>> launch) =>
         (this.store, this.select, this.fetch, this.launch) = (store, select, fetch, launch);
 
     public async Task<ProfileAssetCheck> VerifyAssetsAsync(uint appId, CancellationToken cancellation = default)
@@ -93,7 +95,7 @@ public sealed class ProfileWorkflow
         return store.Remove(target.Scope, RequireProfileOwnership(target).Id);
     }
 
-    public async Task<Uri> LaunchAsync(string steamRoot, uint appId, string? currentOptions, bool confirmedOffline,
+    public async Task<ProfileLaunch> LaunchAsync(string steamRoot, uint appId, string? currentOptions, bool confirmedOffline,
         CancellationToken cancellation = default)
     {
         ConfirmOffline(confirmedOffline);
@@ -103,8 +105,7 @@ public sealed class ProfileWorkflow
             throw new TransactionRefusedException("Set the reviewed launch options in Steam first and pass the resulting value.");
         EnsureProfileOwnership(target, store.VerifyInstalled(target.Scope));
         var uri = new Uri(FormattableString.Invariant($"steam://rungameid/{appId}"));
-        await launch(uri, cancellation);
-        return uri;
+        return new(uri, await launch(uri, cancellation));
     }
 
     private Resolved Resolve(string steamRoot, uint appId, string? currentOptions, bool restoring = false)
@@ -218,19 +219,31 @@ public sealed class ProfileWorkflow
         return await new ProfileArtifacts(client).FetchAsync(profile, cancellation);
     }
 
-    private static async Task OpenSteamAsync(Uri uri, CancellationToken cancellation)
+    private static async Task<SteamDispatchStatus> OpenSteamAsync(Uri uri, CancellationToken cancellation)
     {
-        var start = new ProcessStartInfo("xdg-open") { UseShellExecute = false };
-        start.ArgumentList.Add(uri.AbsoluteUri);
+        cancellation.ThrowIfCancellationRequested();
+        // xdg-open may stay attached to the Steam client it started. Give it independent stdio
+        // so neither the JSON stream nor its caller stays attached to that client.
+        var start = new ProcessStartInfo("/bin/sh") { UseShellExecute = false };
+        foreach (var argument in new[] { "-c", "exec xdg-open \"$1\" </dev/null >/dev/null 2>&1", "rhi-steam-uri", uri.AbsoluteUri })
+            start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Could not start the Steam URI handler.");
-        try { await process.WaitForExitAsync(cancellation).WaitAsync(TimeSpan.FromSeconds(15), cancellation); }
-        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        return await ObserveHandlerAsync(process, TimeSpan.FromSeconds(3), cancellation);
+    }
+
+    internal static async Task<SteamDispatchStatus> ObserveHandlerAsync(Process process, TimeSpan grace,
+        CancellationToken cancellation)
+    {
+        using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        observation.CancelAfter(grace);
+        try { await process.WaitForExitAsync(observation.Token); }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
-            if (!process.HasExited)
-                process.Kill();
-            throw;
+            // A live handler is not a failure. Never kill Steam or its launcher after dispatch.
+            return SteamDispatchStatus.HandlerStillRunning;
         }
         if (process.ExitCode != 0)
             throw new IOException($"The Steam URI handler returned {process.ExitCode}.");
+        return SteamDispatchStatus.HandlerExited;
     }
 }

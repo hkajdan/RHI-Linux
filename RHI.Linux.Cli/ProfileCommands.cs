@@ -46,7 +46,7 @@ internal sealed record ProfileCommand(string Verb, uint AppId, string? SteamRoot
             "install" => await workflow.InstallAsync(SteamRoot!, AppId, Options, ConfirmedOffline),
             "resume" => workflow.Resume(SteamRoot!, AppId, ConfirmedOffline),
             "remove" => workflow.Remove(SteamRoot!, AppId),
-            "launch" => new { steamUri = (await workflow.LaunchAsync(SteamRoot!, AppId, Options, ConfirmedOffline)).AbsoluteUri },
+            "launch" => await workflow.LaunchAsync(SteamRoot!, AppId, Options, ConfirmedOffline),
             _ => throw new InvalidOperationException("Unknown profile command.")
         };
     }

@@ -1,6 +1,6 @@
 # S04 — ReShade + RenoDX pour Steam/Proton
 
-Profils expérimentaux, uniquement en solo, sans anti-cheat actif. **Validés sur fixtures, pas encore sous Proton sur un jeu réel.** Rien ne modifie les options Steam ou un préfixe automatiquement.
+Profils expérimentaux, uniquement en solo, sans anti-cheat actif. **Chargement DX12 confirmé sur Kingdom Come: Deliverance II ; profils DX11 et FFVII validés sur fixtures seulement.** Rien ne modifie les options Steam ou un préfixe automatiquement.
 
 | Jeu (AppID) | Profil | Exécutable attendu | Fichiers placés à côté |
 |---|---|---|---|
@@ -34,12 +34,14 @@ dotnet run --project RHI.Linux.Cli -- profile preview --steam-root "$STEAM_ROOT"
 Le préfixe Proton doit déjà exister, initialisé en lançant le jeu **sans mod**, et l'installation ne doit pas être ambiguë. La prévisualisation présente les destinations, les conflits et une proposition d'options. Elle préserve les arguments compatibles ; les wrappers complexes, options avec opérateurs shell et overrides existants non équivalents restent à arbitrer manuellement. Aucun accès à `localconfig.vdf`.
 
 - `profile install` : mêmes arguments que `preview`, plus `--confirm-offline`, une fois le jeu et Steam arrêtés. Télécharge, vérifie et installe uniquement via la transaction S03. Un proxy/add-on existant ou une configuration ReShade existante peut bloquer le parcours ; aucun fichier étranger n'est écrasé.
-- `profile launch` : mêmes arguments et confirmation, avec la valeur effectivement appliquée **manuellement dans Steam** passée à `--steam-options`. Vérifie l'inventaire et ouvre `steam://rungameid/<AppID>`, sans appeler Wine ni la DLL directement. La chaîne donnée par l'utilisateur n'est pas relue depuis Steam. Le succès de la commande confirme seulement la remise de l'URI au gestionnaire.
+- `profile launch` : mêmes arguments et confirmation, avec la valeur effectivement appliquée **manuellement dans Steam** passée à `--steam-options`. Vérifie l'inventaire et ouvre `steam://rungameid/<AppID>`, sans appeler Wine ni la DLL directement. La chaîne donnée par l'utilisateur n'est pas relue depuis Steam. La commande distingue `handlerExited` et `handlerStillRunning` : un gestionnaire qui reste vivant au démarrage de Steam n'est pas tué ni signalé comme un échec. Aucun de ces états ne prouve que le jeu est lancé.
 - `profile resume` ou `profile remove` : mêmes racine, AppID et `--json`, sans `--steam-options`. `resume` nécessite aussi `--confirm-offline`. `remove` retire uniquement les deux fichiers possédés et vérifiés par la transaction, sans téléchargement. Conserver le préfixe identifié et la sauvegarde jusqu'à la fin de la restauration.
 
 Codes de sortie : `0` succès, `1` erreur d'artefact/système, `2` arguments invalides, `3` refus de transaction ou de profil. `scan` et `plan` restent en lecture seule.
 
-## Validation réelle restant à faire
+## Validation réelle
+
+**Kingdom Come: Deliverance II — DX12/x64, GE-Proton11-18, RTX 5080 (pilote Linux 620.85.02).** ReShade `6.9.0.2243` s'est initialisé via `dxgi.dll` ; le log atteste le chargement de `renodx-kingdomcome2.addon64`, l'enregistrement de RenoDX `0.2026.1112.413` et des remplacements de pipelines D3D12. Après fermeture du jeu par l'utilisateur, l'option Steam temporaire a été retirée et les deux DLL désinstallées. La comparaison du dossier cible ne détecte aucun fichier initial perdu ou modifié ; seul `ReShade.log`, généré par l'essai, a été laissé comme preuve. Rendu et HDR non confirmés. Un essai DX11 réel reste dû.
 
 Après accord sur les jeux, leurs chemins et les écritures, valider un jeu à la fois :
 

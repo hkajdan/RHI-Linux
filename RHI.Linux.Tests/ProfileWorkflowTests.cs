@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using RHI.Linux.Profiles;
@@ -52,9 +53,10 @@ public sealed class ProfileWorkflowTests : IDisposable
 
         await Assert.ThrowsAsync<TransactionRefusedException>(() => workflow.LaunchAsync(Root, appId, current, true));
         Assert.Empty(opened);
-        var uri = await workflow.LaunchAsync(Root, appId, preview.SteamOptions.Proposal, true);
-        Assert.Equal($"steam://rungameid/{appId}", uri.AbsoluteUri);
-        Assert.Equal(uri, Assert.Single(opened));
+        var dispatch = await workflow.LaunchAsync(Root, appId, preview.SteamOptions.Proposal, true);
+        Assert.Equal($"steam://rungameid/{appId}", dispatch.SteamUri.AbsoluteUri);
+        Assert.Equal(SteamDispatchStatus.HandlerExited, dispatch.DispatchStatus);
+        Assert.Equal(dispatch.SteamUri, Assert.Single(opened));
         Assert.Equal(TransactionPhase.Removed, workflow.Remove(Root, appId).Inventory.Phase);
         Assert.Equal(before, File.ReadAllBytes(fixture.Executable));
         Assert.Equal(fixture.Executable, Assert.Single(Directory.GetFiles(fixture.Destination)));
@@ -126,6 +128,28 @@ public sealed class ProfileWorkflowTests : IDisposable
             Archive(("ReShade64.dll", dll), ("elsewhere/reshade64.dll", dll)), wanted, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidDataException>(() => SevenZipMember.ExtractAsync(
             Archive(("elsewhere/ReShade64.dll", dll)), wanted, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SteamDispatchDoesNotKillOrFailForALongRunningHandler()
+    {
+        using var handler = Process.Start("/bin/sh", "-c \"exec sleep 20\"")!;
+        try
+        {
+            Assert.Equal(SteamDispatchStatus.HandlerStillRunning,
+                await ProfileWorkflow.ObserveHandlerAsync(handler, TimeSpan.FromMilliseconds(50), CancellationToken.None));
+            Assert.False(handler.HasExited);
+        }
+        finally
+        {
+            if (!handler.HasExited)
+                handler.Kill();
+            await handler.WaitForExitAsync();
+        }
+
+        using var failed = Process.Start("/bin/sh", "-c \"exit 7\"")!;
+        await Assert.ThrowsAsync<IOException>(() =>
+            ProfileWorkflow.ObserveHandlerAsync(failed, TimeSpan.FromSeconds(3), CancellationToken.None));
     }
 
     [Fact]
@@ -207,7 +231,7 @@ public sealed class ProfileWorkflowTests : IDisposable
 
     private ProfileWorkflow Workflow(Fixture fixture, HttpClient http) => new(new(StateDirectory),
         id => id == fixture.Profile.AppId ? fixture.Profile : throw new InvalidDataException("Unknown test AppID."),
-        new ProfileArtifacts(http).FetchAsync, (uri, _) => { opened.Add(uri); return Task.CompletedTask; });
+        new ProfileArtifacts(http).FetchAsync, (uri, _) => { opened.Add(uri); return Task.FromResult(SteamDispatchStatus.HandlerExited); });
 
     private static byte[] MakeDll(bool x64, string import, bool tweak = false)
     {

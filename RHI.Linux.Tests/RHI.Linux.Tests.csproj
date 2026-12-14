@@ -12,4 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
     <ProjectReference Include="../RHI.Linux/RHI.Linux.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures/manifest-2.9.6.9.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

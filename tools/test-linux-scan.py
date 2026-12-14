@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 from tempfile import TemporaryDirectory
@@ -18,7 +19,10 @@ def snapshot(root):
 
 
 def main():
-    cli = ["dotnet", "run", "--no-build", "--project", "RHI.Linux.Cli/RHI.Linux.Cli.csproj", "--"]
+    project = "RHI.Linux.Cli/RHI.Linux.Cli.csproj"
+    cli = ["dotnet", "run", "--no-build", "--project", project, "--"]
+    # A built managed assembly is a real PE fixture. We only copy and inspect it.
+    target = subprocess.check_output(["dotnet", "msbuild", project, "-getProperty:TargetPath"], text=True).strip()
     with TemporaryDirectory(prefix="rhi cli fixture ") as temporary:
         fixture = Path(temporary)
         root = fixture / "Steam root"
@@ -30,6 +34,7 @@ def main():
         )
         game = external / "steamapps/common/Game with spaces"
         game.mkdir(parents=True)
+        shutil.copyfile(target, game / "Fixture.exe")
         prefix = external / "steamapps/compatdata/42/pfx"
         prefix.mkdir(parents=True)
         (external / "steamapps/appmanifest_42.acf").write_text(
@@ -47,6 +52,7 @@ def main():
         assert json.loads(first.stdout) == {
             "games": [{
                 "appId": 42,
+                "name": None,
                 "library": str(external),
                 "gameDirectory": str(game),
                 "gameDirectoryExists": True,
@@ -62,9 +68,28 @@ def main():
         usage = subprocess.run([*cli, "scan", "--json"], capture_output=True)
         assert usage.returncode == 2 and not usage.stdout and b"Usage:" in usage.stderr
 
+        catalog = Path("RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json").resolve()
+        plan_command = [*cli, "plan", "--steam-root", str(root), "--appid", "42",
+                        "--catalog", str(catalog), "--json"]
+        plan = subprocess.run(plan_command, capture_output=True)
+        assert plan.returncode == 3 and not plan.stderr
+        preview = json.loads(plan.stdout)
+        assert preview["game"]["library"] == str(external)
+        assert preview["catalogSha256"] == hashlib.sha256(catalog.read_bytes()).hexdigest()
+        assert preview["refusals"] == ["choose-executable"] and preview["files"] == []
+        assert subprocess.run(plan_command, capture_output=True).stdout == plan.stdout
+        success_command = [*plan_command, "--exe", "Fixture.exe", "--api", "DX11"]
+        success = subprocess.run(success_command, capture_output=True, check=True)
+        proposal = json.loads(success.stdout)
+        assert not success.stderr and proposal["refusals"] == []
+        assert proposal["architecture"] in {"x64", "x86"}
+        assert proposal["apiSource"] == "user" and proposal["executable"] == str(game / "Fixture.exe")
+        assert proposal["files"] == [{"path": str(game / "dxgi.dll"), "occupied": False}]
+        assert subprocess.run(success_command, capture_output=True, check=True).stdout == success.stdout
+
         # Do not compare atime: reads may update it on the host filesystem.
-        assert snapshot(fixture) == before, "Scan modified the Steam fixture"
-        print("CLI JSON, deterministic output, exit codes and unchanged fixture: OK")
+        assert snapshot(fixture) == before, "Scan or plan modified the Steam fixture"
+        print("Scan/plan JSON, deterministic output, exit codes and unchanged fixture: OK")
 
 
 if __name__ == "__main__":

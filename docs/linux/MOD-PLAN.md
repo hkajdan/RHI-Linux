@@ -1,0 +1,32 @@
+# S02 — Prévisualiser un mod sous Steam natif
+
+`RHI.Core` (net10.0, BCL uniquement) porte les modèles du manifeste upstream, ses règles de désérialisation et de normalisation, la lecture PE, les alias/priorités graphiques et le nommage ReShade. WinUI référence ce projet : `ManifestService` garde le téléchargement et le cache, `PeHeaderService` garde la recherche de fichiers et les logs, et `GraphicsApiDetector` garde le cache, les heuristiques Unity et les libellés de l'interface. `RHI.Linux` réutilise le cœur mais ne charge aucun de ces adaptateurs Windows. Les règles plus conservatrices de prévisualisation ne changent pas les décisions d'installation sur Windows.
+
+Source de la fixture : `manifest.json` de RankFTW/RHI 2.9.6.9, commit `658c4b1971d9c3850eb62b607d89951c69eb1c68`, SHA-256 `7f05700950f75467ba94da315ef5c05d5399e9ff2c53ea2f3f9161bbe6a26615`. La CI Ubuntu exécute les tests de l'adaptateur ; les mêmes tests de catalogue et de PE (`SharedCoreTests.cs`) sont compilés dans les tests upstream Windows.
+
+## Utilisation
+
+Dans `devenv shell`, renseigner `APP_ID` avec l'identifiant du jeu, puis lancer :
+
+```sh
+dotnet run --project RHI.Linux.Cli -- plan \
+  --steam-root "$HOME/.local/share/Steam" --appid "$APP_ID" \
+  --catalog RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json --json
+```
+
+Le JSON donne les installations et les exécutables candidats du premier niveau. Relancer avec `--library <chemin>` si plusieurs installations existent ou que la découverte est incomplète, puis `--exe <chemin relatif au jeu ou absolu>` pour choisir un exécutable. Un exécutable en sous-dossier peut être désigné explicitement. Les liens sous la bibliothèque ne sont pas suivis dans ce parcours de planification.
+
+- ReShade est le mod par défaut. La prévisualisation ne propose qu'un proxy local DX11/DX12, à côté de l'exécutable choisi. Un nom déjà occupé (sans distinction de casse) entraîne un refus, même si le fichier ressemble à ReShade.
+- L'API est présumée à partir des imports PE, ou imposée par un override exact du catalogue. Si les indices manquent ou proposent plusieurs API, `--api DX11` / `--api DX12` permet un choix explicite compatible avec les indices disponibles. La provenance est incluse ; DXGI seul n'est pas une preuve de D3D12.
+- `--mod renodx` ajoute au plan ReShade l'URL de snapshot RenoDX si un override HTTPS exact existe. Pas de rapprochement approximatif, de téléchargement, ni d'inférence des fichiers contenus dans le snapshot. Le plan ne prouve ni le chargement sous Proton, ni l'absence d'anti-cheat.
+- Le SHA-256 identifie le catalogue local lu. La version 2 est la seule interprétée par `plan`. Les champs additionnels sont ignorés, sauf ceux explicitement déclarés dans `requiredFields`, qui doivent être présents et pris en charge. La lecture historique WinUI reste permissive.
+- Code de sortie : `0` pour une proposition à relire, `3` pour un plan JSON refusé ou qui requiert un choix, `2` pour des arguments invalides, `1` pour un catalogue ou une racine inutilisable. Même avec un code `0`, le CLI ne crée ni dossier de jeu, ni cache, ni proxy, et ne lance rien.
+
+## Validation locale
+
+```sh
+dotnet build RHI.Linux.Cli/RHI.Linux.Cli.csproj --verbosity minimal
+dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj --verbosity minimal
+python3 tools/test-linux-scan.py
+python3 tools/check-manifest.py
+```

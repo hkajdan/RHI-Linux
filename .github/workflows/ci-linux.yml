@@ -43,5 +43,5 @@ jobs:
       - name: Run Linux scanner unit tests
         run: dotnet test RHI.Linux.Tests/RHI.Linux.Tests.csproj --verbosity minimal
 
-      - name: Check CLI against a read-only scan fixture
+      - name: Check scan and plan against read-only fixtures
         run: python3 tools/test-linux-scan.py

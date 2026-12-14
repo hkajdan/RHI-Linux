@@ -32,6 +32,9 @@
   <ItemGroup>
     <ProjectReference Include="..\RenoDXCommander\RenoDXCommander.csproj" />
     <ProjectReference Include="..\RHI.DropHelper\RHI.DropHelper.csproj" />
+    <Compile Include="../RHI.Linux.Tests/SharedCoreTests.cs" Link="SharedCoreTests.cs" />
+    <None Include="../RHI.Linux.Tests/Fixtures/manifest-2.9.6.9.json"
+          Link="Fixtures/manifest-2.9.6.9.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- Aliased: RHI.Cli compiles its own copy of Services/ControlPipe.cs, which would clash with RHI's -->
     <ProjectReference Include="..\RHI.Cli\RHI.Cli.csproj" Aliases="cli" />
   </ItemGroup>

@@ -7,14 +7,14 @@ public enum SteamPrefixCandidateStatus { Present, Incomplete, Unreadable }
 
 public sealed record SteamPrefixCandidate(string Path, SteamPrefixCandidateStatus Status);
 public sealed record SteamPrefix(SteamPrefixStatus Status, IReadOnlyList<SteamPrefixCandidate> Candidates);
-public sealed record SteamGame(uint AppId, string Library, string GameDirectory, bool GameDirectoryExists,
+public sealed record SteamGame(uint AppId, string? Name, string Library, string GameDirectory, bool GameDirectoryExists,
     bool DuplicateAppId, SteamPrefix Prefix);
 public sealed record SteamScanDiagnostic(string Code, string Path);
 public sealed record SteamScanResult(IReadOnlyList<SteamGame> Games, IReadOnlyList<SteamScanDiagnostic> Diagnostics);
 
 public static class SteamScanner
 {
-    private sealed record Installation(uint AppId, string Library, string GameDirectory);
+    private sealed record Installation(uint AppId, string? Name, string Library, string GameDirectory);
 
     public static SteamScanResult Scan(string steamRoot)
     {
@@ -54,7 +54,7 @@ public static class SteamScanner
             bool duplicate = group.Skip(1).Any();
             var prefix = InspectPrefix(group.Key, available, complete, duplicate);
             foreach (var installation in group)
-                games.Add(new(installation.AppId, installation.Library, installation.GameDirectory,
+                games.Add(new(installation.AppId, installation.Name, installation.Library, installation.GameDirectory,
                     Directory.Exists(installation.GameDirectory), duplicate, prefix));
         }
 
@@ -124,7 +124,8 @@ public static class SteamScanner
                 || filenameId != appId || directory is "." or ".." || directory.IndexOfAny(['/', '\\', '\0']) >= 0)
                 throw new FormatException("Invalid AppID or install directory.");
 
-            return new(appId, library, Path.Combine(library, "steamapps", "common", directory));
+            var name = state.Find("name")?.Value;
+            return new(appId, name, library, Path.Combine(library, "steamapps", "common", directory));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         {

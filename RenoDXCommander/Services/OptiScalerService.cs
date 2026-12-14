@@ -10,9 +10,9 @@ namespace RenoDXCommander.Services;
 public partial class OptiScalerService : IOptiScalerService
 {
     // ── Constants ─────────────────────────────────────────────────────────────
-    public const string DefaultDllName = "dxgi.dll";
+    public const string DefaultDllName = OptiScalerProxyRules.DefaultDllName;
     public const string IniFileName = "OptiScaler.ini";
-    public const string ReShadeCoexistName = "ReShade64.dll";
+    public const string ReShadeCoexistName = OptiScalerProxyRules.ReShadeCoexistName;
     public const string AddonType = "OptiScaler";
     /// <summary>Name used by "Load OptiScaler as ASI" (an ASI loader loads it; OptiScaler's own setup offers it too).</summary>
     public const string AsiName = "OptiScaler.asi";
@@ -37,13 +37,9 @@ public partial class OptiScalerService : IOptiScalerService
     /// (dxgi.dll doesn't load there), dxgi.dll otherwise.
     /// </summary>
     public static string GetDefaultDllName(Models.GraphicsApiType api)
-        => api == Models.GraphicsApiType.Vulkan ? "winmm.dll" : DefaultDllName;
+        => OptiScalerProxyRules.DefaultFor(api);
 
-    public static readonly string[] SupportedDllNames =
-    [
-        "dxgi.dll", "winmm.dll", "d3d11.dll", "d3d12.dll", "dbghelp.dll",
-        "version.dll", "wininet.dll", "winhttp.dll"
-    ];
+    public static readonly string[] SupportedDllNames = OptiScalerProxyRules.SupportedDllNames.ToArray();
 
     public static readonly string[] CompanionFiles =
     [

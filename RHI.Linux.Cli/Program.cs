@@ -91,7 +91,7 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or A
 Console.Error.WriteLine("Usage: discover --json");
 Console.Error.WriteLine("       scan --steam-root <path> --json");
 Console.Error.WriteLine("       plan --steam-root <path> --appid <id> --json");
-Console.Error.WriteLine("            [--catalog <file>] [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx]");
+Console.Error.WriteLine("            [--catalog <file>] [--library <path>] [--exe <path>] [--api DX11|DX12] [--mod reshade|renodx|optiscaler]");
 Console.Error.WriteLine("       catalog verify --lock <file> --json");
 ProfileCommand.PrintUsage();
 VulkanProfileCommand.PrintUsage();
@@ -120,7 +120,7 @@ static SteamPlanRequest? ParsePlan(string[] args)
 
     var mod = options.GetValueOrDefault("--mod");
     if (!options.ContainsKey("--json") || !options.TryGetValue("--steam-root", out var root)
-        || mod is not (null or "reshade" or "renodx")
+        || mod is not (null or "reshade" or "renodx" or "optiscaler")
         || !uint.TryParse(options.GetValueOrDefault("--appid"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id) || id == 0)
         return null;
     GraphicsApiType? api = null;
@@ -131,5 +131,10 @@ static SteamPlanRequest? ParsePlan(string[] args)
             return null;
     }
     return new(root, id, options.GetValueOrDefault("--catalog"), options.GetValueOrDefault("--library"),
-        options.GetValueOrDefault("--exe"), api, mod == "renodx");
+        options.GetValueOrDefault("--exe"), api, mod switch
+        {
+            "renodx" => PlanMod.RenoDx,
+            "optiscaler" => PlanMod.OptiScaler,
+            _ => PlanMod.ReShade,
+        });
 }

@@ -19,7 +19,7 @@ public sealed class SharedCoreTests
             Convert.ToHexStringLower(SHA256.HashData(bytes)));
         var catalog = ManifestCatalog.ReadForPlanning(Encoding.UTF8.GetString(bytes));
         Assert.Equal("d3d11.dll", catalog.DllNameOverrides!["guild wars 2"].ReShade);
-        var decision = ModPlanRules.Evaluate(catalog, "guild wars 2", MachineType.x64, Dx11(), null, false);
+        var decision = ModPlanRules.Evaluate(catalog, "guild wars 2", MachineType.x64, Dx11(), null, PlanMod.ReShade);
         Assert.Equal(GraphicsApiType.DirectX11, decision.Api);
         Assert.Equal("d3d11.dll", decision.ProxyName);
         Assert.Empty(decision.Refusals);
@@ -29,9 +29,9 @@ public sealed class SharedCoreTests
     public void RenoDxIsOnlyProposedWhenThePinnedCatalogProvidesAnExplicitSnapshot()
     {
         var catalog = ManifestCatalog.ReadForPlanning(File.ReadAllText(CatalogPath));
-        var direct = ModPlanRules.Evaluate(catalog, "ace combat™7: skies unknown", MachineType.x64, Dx11(), null, true);
+        var direct = ModPlanRules.Evaluate(catalog, "ace combat™7: skies unknown", MachineType.x64, Dx11(), null, PlanMod.RenoDx);
         Assert.Equal("https://marat569.github.io/renodx/renodx-ue-extended.addon64", direct.RenoDxSnapshot);
-        var missing = ModPlanRules.Evaluate(catalog, "No Catalog Mod", MachineType.x64, Dx11(), null, true);
+        var missing = ModPlanRules.Evaluate(catalog, "No Catalog Mod", MachineType.x64, Dx11(), null, PlanMod.RenoDx);
         Assert.Null(missing.RenoDxSnapshot);
         Assert.Contains("no-catalog-renodx-snapshot", missing.Refusals);
     }
@@ -83,9 +83,9 @@ public sealed class SharedCoreTests
             {"version":2,"graphicsApiOverrides":{"My Game":"DX11, DX12"},
             "dllNameOverrides":{"My Game":{"reshade":"../proxy.dll"}}}
             """);
-        var ambiguous = ModPlanRules.Evaluate(catalog, "my game", MachineType.x64, Dx11(), null, false);
+        var ambiguous = ModPlanRules.Evaluate(catalog, "my game", MachineType.x64, Dx11(), null, PlanMod.ReShade);
         Assert.Contains("choose-api", ambiguous.Refusals);
-        var chosen = ModPlanRules.Evaluate(catalog, "my game", MachineType.x64, Dx11(), GraphicsApiType.DirectX12, false);
+        var chosen = ModPlanRules.Evaluate(catalog, "my game", MachineType.x64, Dx11(), GraphicsApiType.DirectX12, PlanMod.ReShade);
         Assert.Equal("user", chosen.ApiSource);
         Assert.Contains("catalog-proxy-name-invalid", chosen.Refusals);
         Assert.Null(chosen.ProxyName);
@@ -99,6 +99,38 @@ public sealed class SharedCoreTests
         Assert.Null(GraphicsApiRules.ResolveAutoReShadeFilename(
             new HashSet<GraphicsApiType> { GraphicsApiType.DirectX11, GraphicsApiType.DirectX9 }));
     }
+
+    [Fact]
+    public void OptiScalerDoesNotTreatDxgiInferenceAsConfirmedDx12()
+    {
+        var catalog = ManifestCatalog.ReadForPlanning("""{"version":2}""");
+        using var stream = new MemoryStream(MakePe(true, "dxgi.dll"));
+        var imports = PeGraphicsApi.Read(stream);
+        var inferred = ModPlanRules.Evaluate(catalog, "Fixture", MachineType.x64, imports, null, PlanMod.OptiScaler);
+        Assert.Contains("optiscaler-confirm-dx12", inferred.Refusals);
+        Assert.Null(inferred.ProxyName);
+
+        var confirmed = ModPlanRules.Evaluate(catalog, "Fixture", MachineType.x64, imports,
+            GraphicsApiType.DirectX12, PlanMod.OptiScaler);
+        Assert.Empty(confirmed.Refusals);
+        Assert.Equal("dxgi.dll", confirmed.ProxyName);
+    }
+
+    [Theory]
+    [InlineData("dxgi.dll", GraphicsApiType.DirectX11, "dxgi.dll")]
+    [InlineData("dxgi.dll", GraphicsApiType.DirectX12, "dxgi.dll")]
+    [InlineData("dxgi.dll", GraphicsApiType.Vulkan, "winmm.dll")]
+    [InlineData("version.dll", GraphicsApiType.Vulkan, "version.dll")]
+    [InlineData("DXGI.DLL", GraphicsApiType.Vulkan, "DXGI.DLL")]
+    public void OptiScalerProxyPreservesUpstreamSelection(string configured, GraphicsApiType api, string expected) =>
+        Assert.Equal(expected, OptiScalerProxyRules.Resolve(configured, api));
+
+    [Theory]
+    [InlineData("DXGI.DLL", "dxgi.dll", true)]
+    [InlineData("d3d12.dll", "dxgi.dll", false)]
+    [InlineData("reshade64.dll", "ReShade64.dll", false)]
+    public void OptiScalerOnlyRenamesReShadeForAProxyConflict(string existing, string target, bool expected) =>
+        Assert.Equal(expected, OptiScalerProxyRules.NeedsReShadeRename(existing, target));
 
     [Fact]
     public void RejectsOutOfRangeCoffOffset()

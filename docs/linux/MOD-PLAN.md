@@ -21,6 +21,18 @@ Le JSON donne les installations et les exécutables candidats du premier niveau.
 - Par défaut, `plan` utilise le [snapshot embarqué et verrouillé](UPSTREAM-SYNC.md#dernier-snapshot-valide). Le plan indique le tag et le commit de la base logicielle upstream, et le commit, le SHA-256 et la version du catalogue. On peut comparer un autre fichier avec `--catalog <fichier>` : son SHA-256 est calculé mais son commit n'est pas revendiqué. La version 2 est la seule interprétée ; les champs déclarés dans `requiredFields` doivent être présents et pris en charge. La lecture historique WinUI reste permissive.
 - Code de sortie : `0` pour une proposition à relire, `3` pour un plan JSON refusé ou qui requiert un choix, `2` pour des arguments invalides, `1` pour un catalogue ou une racine inutilisable. Même avec un code `0`, le CLI ne crée ni dossier de jeu, ni cache, ni proxy, et ne lance rien.
 
+## S08 — Revue OptiScaler (expérimentale, en lecture seule)
+
+```sh
+dotnet run --project RHI.Linux.Cli -- plan \
+  --steam-root "$HOME/.local/share/Steam" --appid "$APP_ID" \
+  --exe "$GAME_EXE" --mod optiscaler --json
+```
+
+La revue se limite à **DX12 x64** et propose uniquement le nom du proxy `dxgi.dll`, à côté de l’exécutable. Si DX12 est seulement déduit d’un import DXGI, vérifier le moteur actif avant de confirmer avec `--api DX12`. Le proxy déjà occupé (y compris un lien cassé ou un nom en majuscules) entraîne un refus. Un autre proxy connu, un ASI, un add-on ou un marqueur OptiScaler adjacent refuse la coexistence sans attribuer ni déplacer ces fichiers. Un marqueur anti-cheat connu dans le dossier du jeu ou de l’exécutable bloque aussi la revue : l’absence de marqueur ne démontre pas la compatibilité.
+
+Ce plan ne sélectionne aucun artefact, n’installe rien, ne configure ni Steam ni Proton et ne confirme pas le chargement, l’upscaling ou la génération d’images. Il ne concerne pas la chaîne RDR2/Vulkan.
+
 ## Validation locale
 
 ```sh

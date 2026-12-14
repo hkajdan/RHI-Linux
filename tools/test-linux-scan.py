@@ -111,6 +111,30 @@ def main():
         assert snapshot(fixture) == before, "Scan or plan modified the Steam fixture"
         print("Scan/plan JSON, deterministic output, exit codes and unchanged fixture: OK")
 
+        opti = [*default_plan, "--exe", "Fixture.exe", "--api", "DX12", "--mod", "optiscaler"]
+        result = subprocess.run(opti, capture_output=True)
+        preview = json.loads(result.stdout)
+        assert not result.stderr and preview["mod"] == "OptiScaler" and preview["renoDxSnapshot"] is None
+        if proposal["architecture"] == "x64":
+            assert result.returncode == 0 and not preview["refusals"]
+            assert preview["files"] == [{"path": str(game / "dxgi.dll"), "occupied": False}]
+            assert subprocess.run(opti, capture_output=True, check=True).stdout == result.stdout
+        else:
+            assert result.returncode == 3 and "optiscaler-requires-x64" in preview["refusals"]
+        assert snapshot(fixture) == before
+
+        proxy = game / "DXGI.DLL"
+        proxy.write_bytes(b"not owned by RHI")
+        with_proxy = snapshot(fixture)
+        result = subprocess.run(opti, capture_output=True)
+        assert result.returncode == 3 and not result.stderr
+        if proposal["architecture"] == "x64":
+            assert json.loads(result.stdout)["refusals"] == ["proxy-target-occupied"]
+        assert snapshot(fixture) == with_proxy
+        proxy.unlink()
+        before = snapshot(fixture)
+        print("OptiScaler DX12 proxy preview and collision refusal without writes: OK")
+
         batch = [*cli, "profile", "update-all", "--steam-root", str(root), "--json"]
         empty = subprocess.run([*batch, "--confirm-offline"], check=True, capture_output=True)
         assert not empty.stderr and json.loads(empty.stdout) == []

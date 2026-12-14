@@ -2,16 +2,19 @@ using RenoDXCommander.Models;
 
 namespace RenoDXCommander.Services;
 
+public enum PlanMod { ReShade, RenoDx, OptiScaler }
+
 public static class ModPlanRules
 {
     public sealed record Decision(GraphicsApiType Api, string? ApiSource, IReadOnlyList<GraphicsApiType> ApiChoices,
         string? ProxyName, string? RenoDxSnapshot, IReadOnlyList<string> Risks, IReadOnlyList<string> Refusals);
 
-    // Deliberately narrower than WinUI installation: only a local DX11/DX12 ReShade preview,
-    // with an optional explicit RenoDX snapshot override. No matching by approximate names.
+    // Deliberately narrower than WinUI installation. No matching by approximate names.
     public static Decision Evaluate(RemoteManifest catalog, string gameName, MachineType machine,
-        PeGraphicsApi.Detection imports, GraphicsApiType? userApi, bool renoDx)
+        PeGraphicsApi.Detection imports, GraphicsApiType? userApi, PlanMod mod)
     {
+        bool optiScaler = mod == PlanMod.OptiScaler;
+        bool renoDx = mod == PlanMod.RenoDx;
         var refusals = new List<string>();
         var risks = new List<string>();
         if (machine is not (MachineType.I386 or MachineType.x64))
@@ -26,7 +29,7 @@ public static class ModPlanRules
             refusals.Add("catalog-gac-install");
         if (catalog.InstallWarnings?.TryGetValue(gameName, out var warnings) == true)
             foreach (var warning in warnings.OrderBy(w => w.Key, StringComparer.OrdinalIgnoreCase))
-                if (warning.Key.Equals("reshade", StringComparison.OrdinalIgnoreCase)
+                if (warning.Key.Equals(optiScaler ? "optiscaler" : "reshade", StringComparison.OrdinalIgnoreCase)
                     || renoDx && warning.Key.Equals("renodx", StringComparison.OrdinalIgnoreCase))
                     risks.Add($"catalog-warning: {warning.Value}");
 
@@ -62,7 +65,18 @@ public static class ModPlanRules
             refusals.Add(choices.Count > 1 ? "choose-api" : "api-unknown");
 
         string? proxy = null;
-        if (api is GraphicsApiType.DirectX11 or GraphicsApiType.DirectX12)
+        if (optiScaler)
+        {
+            if (machine != MachineType.x64)
+                refusals.Add("optiscaler-requires-x64");
+            if (api != GraphicsApiType.Unknown && api != GraphicsApiType.DirectX12)
+                refusals.Add("api-out-of-scope");
+            if (api == GraphicsApiType.DirectX12 && source == "pe-dxgi-inference")
+                refusals.Add("optiscaler-confirm-dx12");
+            if (api == GraphicsApiType.DirectX12 && refusals.Count == 0)
+                proxy = OptiScalerProxyRules.DefaultFor(api);
+        }
+        else if (api is GraphicsApiType.DirectX11 or GraphicsApiType.DirectX12)
         {
             var names = catalog.DllNameOverrides?.GetValueOrDefault(gameName);
             proxy = names?.ReShade?.Trim();

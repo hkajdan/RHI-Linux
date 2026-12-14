@@ -187,16 +187,10 @@ public partial class OptiScalerService
             }
 
             // ── 4. Resolve effective DLL name ────────────────────────────────
-            var effectiveDllName = _dllOverrideService.GetEffectiveOsName(card.GameName);
-
-            // For Vulkan games, OptiScaler must be named winmm.dll (dxgi.dll won't load).
-            // Only override if no user/manifest override is already set.
-            if (effectiveDllName == DefaultDllName
-                && card.GraphicsApi == Models.GraphicsApiType.Vulkan)
-            {
-                effectiveDllName = GetDefaultDllName(card.GraphicsApi);
+            var configuredDllName = _dllOverrideService.GetEffectiveOsName(card.GameName);
+            var effectiveDllName = OptiScalerProxyRules.Resolve(configuredDllName, card.GraphicsApi);
+            if (effectiveDllName != configuredDllName)
                 CrashReporter.Log($"[OptiScalerService.InstallAsync] {card.GameName}: Vulkan game — auto-selected winmm.dll");
-            }
 
             CrashReporter.Log($"[OptiScalerService.InstallAsync] {card.GameName}: effective DLL name = {effectiveDllName}");
 
@@ -267,8 +261,7 @@ public partial class OptiScalerService
 
                     // Only rename if ReShade's current filename would conflict with OptiScaler's deploy name.
                     // If ReShade is already e.g. d3d12.dll and OptiScaler deploys as dxgi.dll, no rename needed.
-                    bool conflicts = rsCurrentName.Equals(effectiveDllName, StringComparison.OrdinalIgnoreCase);
-                    if (conflicts && !rsCurrentName.Equals(ReShadeCoexistName, StringComparison.OrdinalIgnoreCase))
+                    if (OptiScalerProxyRules.NeedsReShadeRename(rsCurrentName, effectiveDllName))
                     {
                         // If a file already exists at the destination, delete it first (stale leftover)
                         if (File.Exists(rsDestPath))
@@ -290,7 +283,7 @@ public partial class OptiScalerService
                         if (card.RsRecord != null)
                             card.RsRecord.InstalledAs = ReShadeCoexistName;
                     }
-                    else if (!conflicts)
+                    else if (!OptiScalerProxyRules.HasProxyConflict(rsCurrentName, effectiveDllName))
                     {
                         CrashReporter.Log($"[OptiScalerService.InstallAsync] ReShade '{rsCurrentName}' does not conflict with OptiScaler '{effectiveDllName}' — no rename needed");
                     }

@@ -4,7 +4,7 @@ using RenoDXCommander.Services;
 namespace RHI.Linux;
 
 public sealed record SteamPlanRequest(string SteamRoot, uint AppId, string? Catalog = null, string? Library = null,
-    string? Exe = null, GraphicsApiType? Api = null, bool RenoDx = false);
+    string? Exe = null, GraphicsApiType? Api = null, PlanMod Mod = PlanMod.ReShade);
 public sealed record PlanFile(string Path, bool Occupied);
 public sealed record SteamPlan(uint AppId, int CatalogVersion, string CatalogSha256, string? CatalogCommit,
     string SoftwareUpstreamTag, string SoftwareUpstreamCommit, string Mod,
@@ -35,7 +35,12 @@ public static class SteamPlanner
         var refusals = new List<string>();
 
         SteamPlan Finish() => new(request.AppId, catalog.Version, snapshot.Sha256, snapshot.Commit,
-            UpstreamTag, UpstreamCommit, request.RenoDx ? "ReShade + RenoDX" : "ReShade",
+            UpstreamTag, UpstreamCommit, request.Mod switch
+            {
+                PlanMod.RenoDx => "ReShade + RenoDX",
+                PlanMod.OptiScaler => "OptiScaler",
+                _ => "ReShade",
+            },
             installations, game, executables, executable, machine switch
             {
                 MachineType.I386 => "x86",
@@ -74,8 +79,10 @@ public static class SteamPlanner
         if (catalog.InstallPathOverrides?.Keys.Contains(name, StringComparer.OrdinalIgnoreCase) == true
             || catalog.InstallPathMigrations?.Keys.Contains(name, StringComparer.OrdinalIgnoreCase) == true)
             risks.Add("catalog-install-path-not-applied-preview-is-next-to-chosen-exe");
-        if (request.RenoDx)
+        if (request.Mod == PlanMod.RenoDx)
             risks.Add("renodx-snapshot-not-downloaded-or-inspected");
+        if (request.Mod == PlanMod.OptiScaler)
+            risks.Add("optiscaler-proxy-only-artifacts-and-loading-not-verified");
 
         try
         {
@@ -106,17 +113,29 @@ public static class SteamPlanner
             machine = PeHeaderReader.ReadMachine(stream);
             stream.Position = 0;
             var imports = PeGraphicsApi.Read(stream);
-            decision = ModPlanRules.Evaluate(catalog, name, machine.Value, imports, request.Api, request.RenoDx);
+            decision = ModPlanRules.Evaluate(catalog, name, machine.Value, imports, request.Api, request.Mod);
             refusals.AddRange(decision.Refusals);
             risks.AddRange(decision.Risks);
             if (decision.ProxyName is { } proxy)
             {
                 var directory = Path.GetDirectoryName(executable)!;
-                var occupied = Directory.EnumerateFileSystemEntries(directory)
-                    .Any(entry => Path.GetFileName(entry).Equals(proxy, StringComparison.OrdinalIgnoreCase));
+                var names = Directory.EnumerateFileSystemEntries(directory).Select(entry => Path.GetFileName(entry))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var occupied = names.Contains(proxy);
                 files.Add(new(Path.Combine(directory, proxy), occupied));
                 if (occupied)
                     refusals.Add("proxy-target-occupied");
+
+                if (request.Mod == PlanMod.OptiScaler)
+                {
+                    if (names.Any(Profiles.ProfileWorkflow.IsAntiCheatMarker)
+                        || (directory != game.GameDirectory && Directory.EnumerateFileSystemEntries(game.GameDirectory)
+                            .Select(entry => Path.GetFileName(entry)).Any(Profiles.ProfileWorkflow.IsAntiCheatMarker)))
+                        refusals.Add("anti-cheat-marker");
+                    if (names.Any(name => !OptiScalerProxyRules.HasProxyConflict(name, proxy)
+                        && HasUnsupportedOptiScalerCoexistence(name)))
+                        refusals.Add("optiscaler-coexistence-not-reviewed");
+                }
             }
         }
         catch (BadImageFormatException)
@@ -130,6 +149,15 @@ public static class SteamPlanner
 
         return Finish();
     }
+
+    // A name can show that coexistence needs review; it cannot establish a file's owner.
+    private static bool HasUnsupportedOptiScalerCoexistence(string name) =>
+        OptiScalerProxyRules.SupportedDllNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+        || name.Equals(OptiScalerProxyRules.ReShadeCoexistName, StringComparison.OrdinalIgnoreCase)
+        || name.Equals("dinput8.dll", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("OptiScaler", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("OptiScaler.ini", StringComparison.OrdinalIgnoreCase)
+        || Path.GetExtension(name).ToLowerInvariant() is ".asi" or ".addon" or ".addon32" or ".addon64";
 
     private static bool IsExe(string path) => Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase);
 

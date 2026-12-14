@@ -23,6 +23,7 @@ Statuts : **partagé** = même implémentation ; **adapté et validé** = adapta
 | Découverte Steam Flatpak et diagnostic de volume | adapté et validé | Fixtures natives/Flatpak, accès hôte et sandbox séparés (réponses simulées) ; client Steam Flatpak réel **non testé**. |
 | Deck Desktop Mode / Game Mode | non testé | Aucun Deck utilisé. |
 | RDR2/Vulkan : parcours expérimental | adapté et validé pour le chargement | Revue et transaction sur fixtures CLI/bureau ; ReShade, RenoDX et ASI chargés dans RDR2 sous GE-Proton 11-18 (RTX 5080). Rendu et HDR confirmés par l’utilisateur sur cette installation. Retrait vérifié sur fixtures uniquement ; retour arrière réel à tester. |
-| Heroic/Lutris, OptiScaler, Luma, DXVK, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
+| OptiScaler : revue du proxy DX12 x64 | adapté et validé sur fixtures | CLI en lecture seule : cible, collisions et refus ; installation, chargement, upscaling et génération d’images non testés. Voir [MOD-PLAN.md](MOD-PLAN.md#s08--revue-optiscaler-expérimentale-en-lecture-seule). |
+| Heroic/Lutris, Luma, DXVK, DLSS | non testé | Sessions ultérieures ; aucune parité déduite des preuves ReShade. |
 | HDR de bout en bout | non testé | Le chargement et les événements de remplacement ne prouvent pas le signal. |
 | WinUI sous Linux, Xbox/Game Pass local, NVAPI/DRS Windows, jeux Linux natifs | non applicable | Hors périmètre ; WinUI reste validé sur Windows. |

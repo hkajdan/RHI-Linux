@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using RenoDXCommander.Services;
 using RHI.Shared.Tests;
 using Xunit;
 
@@ -33,6 +34,61 @@ public sealed class SteamPlannerTests : IDisposable
         Assert.Contains("proxy-target-occupied", second.Refusals);
         Assert.True(Assert.Single(second.Files).Occupied);
         Assert.Equal("foreign", File.ReadAllText(Path.Combine(directory, "D3D11.DLL")));
+    }
+
+    [Fact]
+    public void OptiScalerDoesNotAdoptOrMoveAnyExistingProxy()
+    {
+        var directory = CreateFixture();
+        var exe = Path.Combine(directory, "Game.EXE");
+        File.WriteAllBytes(exe, SharedCoreTests.MakePe(true, "d3d12.dll"));
+        var request = new SteamPlanRequest(Root, 42, Exe: "Game.EXE", Mod: PlanMod.OptiScaler);
+
+        var clean = SteamPlanner.Plan(request);
+        Assert.Empty(clean.Refusals);
+        Assert.Equal("OptiScaler", clean.Mod);
+        Assert.Equal(new PlanFile(Path.Combine(directory, "dxgi.dll"), false), Assert.Single(clean.Files));
+
+        var proxy = Path.Combine(directory, "DXGI.DLL");
+        var target = Path.Combine(sandbox, "missing");
+        File.CreateSymbolicLink(proxy, target);
+        var occupied = SteamPlanner.Plan(request);
+        Assert.Contains("proxy-target-occupied", occupied.Refusals);
+        Assert.True(Assert.Single(occupied.Files).Occupied);
+        Assert.Equal(target, new FileInfo(proxy).LinkTarget);
+        Assert.False(File.Exists(target));
+    }
+
+    [Theory]
+    [InlineData("D3D12.DLL", "optiscaler-coexistence-not-reviewed")]
+    [InlineData("ReShade64.dll", "optiscaler-coexistence-not-reviewed")]
+    [InlineData("Existing.ASI", "optiscaler-coexistence-not-reviewed")]
+    [InlineData("OptiScaler.ini", "optiscaler-coexistence-not-reviewed")]
+    [InlineData("EasyAntiCheat", "anti-cheat-marker")]
+    public void OptiScalerChecksKnownMarkersWithoutChangingFiles(string marker, string refusal)
+    {
+        var directory = CreateFixture();
+        var bin = Directory.CreateDirectory(Path.Combine(directory, "bin")).FullName;
+        File.WriteAllBytes(Path.Combine(bin, "Game.exe"), SharedCoreTests.MakePe(true, "d3d12.dll"));
+        string path = Path.Combine(marker == "EasyAntiCheat" ? directory : bin, marker);
+        File.WriteAllText(path, "unowned");
+        var plan = SteamPlanner.Plan(new(Root, 42, Exe: "bin/Game.exe", Mod: PlanMod.OptiScaler));
+        Assert.Contains(refusal, plan.Refusals);
+        Assert.False(Assert.Single(plan.Files).Occupied);
+        Assert.Equal("unowned", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData(true, "d3d11.dll", "api-out-of-scope")]
+    [InlineData(false, "d3d12.dll", "optiscaler-requires-x64")]
+    [InlineData(true, "vulkan-1.dll", "api-out-of-scope")]
+    public void OptiScalerOnlyProposesProxyForDx12X64(bool x64, string import, string refusal)
+    {
+        var directory = CreateFixture();
+        File.WriteAllBytes(Path.Combine(directory, "Game.EXE"), SharedCoreTests.MakePe(x64, import));
+        var plan = SteamPlanner.Plan(new(Root, 42, Exe: "Game.EXE", Mod: PlanMod.OptiScaler));
+        Assert.Contains(refusal, plan.Refusals);
+        Assert.Empty(plan.Files);
     }
 
     [Fact]

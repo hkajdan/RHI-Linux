@@ -7,7 +7,7 @@ internal sealed record ArtifactPin(Uri Url, int Size, string Sha256);
 internal sealed record DllPin(string FileName, int Size, string Sha256, MachineType Machine);
 internal sealed record RenoDxProfile(uint AppId, string Name, string Executable, GraphicsApiType Api,
     string Proxy, ArtifactPin Installer, DllPin ReShade, ArtifactPin Addon, DllPin RenoDx, string? RequiredGameArgument = null,
-    string ReShadeVersion = ProfileCatalog.ReShadeVersion);
+    string ReShadeVersion = ProfileCatalog.ReShadeVersion, int? OverlayKey = null);
 
 internal static class ProfileCatalog
 {
@@ -19,9 +19,21 @@ internal static class ProfileCatalog
         "3077d9683d2a567dc86c2d936d817b6e9cb7bdd31f060eb8223f6abd6addc75b", MachineType.x64);
 
     public static RenoDxProfile Get(uint appId) =>
-        Find(appId) ?? throw new InvalidDataException("This AppID has no approved S04 profile.");
+        Find(appId) ?? throw new InvalidDataException("This AppID has no approved profile.");
 
-    internal static RenoDxProfile? Find(uint appId) => FindS06(appId);
+    internal static RenoDxProfile? Find(uint appId) => FindS06(appId) ?? FindS08(appId);
+
+    internal static RenoDxProfile? FindS08(uint appId) => appId switch
+    {
+        2668510 => new(2668510, "Red Dead Redemption (DX12, single-player only)", "RDR.exe",
+            GraphicsApiType.DirectX12, "dxgi.dll", Installer,
+            ReShade64,
+            new(new("https://mqhaji.github.io/renodx/renodx-rdr1.addon64"),
+                2060288, "1a773b4379194016dd57366e7f02fc34307263a55459a17d92c1c301284ea081"),
+            new("renodx-rdr1.addon64", 2060288, "1a773b4379194016dd57366e7f02fc34307263a55459a17d92c1c301284ea081",
+                MachineType.x64), OverlayKey: 35),
+        _ => null
+    };
 
     // Keep these original pins readable for pre-S07 journals without an AppID or version stamp.
     internal static RenoDxProfile? FindS06(uint appId) => appId switch

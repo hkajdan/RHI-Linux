@@ -25,6 +25,7 @@ public sealed class ProfileWorkflowTests : IDisposable
     [InlineData(220240u, false, GraphicsApiType.DirectX11)]
     [InlineData(1462040u, true, GraphicsApiType.DirectX12)]
     [InlineData(1771300u, true, GraphicsApiType.DirectX12)]
+    [InlineData(2668510u, true, GraphicsApiType.DirectX12)]
     [InlineData(632360u, true, GraphicsApiType.DirectX11)]
     public async Task ExtractsPinnedBitnessAndAppliesAndRollsBackOnFixturesOnly(uint appId, bool x64, GraphicsApiType api)
     {
@@ -69,6 +70,25 @@ public sealed class ProfileWorkflowTests : IDisposable
         Assert.Equal(fixture.Executable, Assert.Single(Directory.GetFiles(fixture.Destination)));
         Assert.Empty(Directory.GetFileSystemEntries(preview.Prefix));
         Assert.Equal(2, downloaded.Count);
+    }
+
+    [Fact]
+    public void Rdr1ProfilePinsDx12AndTheReviewedSnapshot()
+    {
+        var profile = ProfileCatalog.Get(2668510);
+        Assert.Equal("RDR.exe", profile.Executable);
+        Assert.Equal(GraphicsApiType.DirectX12, profile.Api);
+        Assert.Equal("dxgi.dll", profile.Proxy);
+        Assert.Equal(35, profile.OverlayKey);
+        Assert.Equal(35, ProfileConfiguration.GetPinnedOverlayKey(2668510));
+        Assert.Equal(MachineType.x64, profile.ReShade.Machine);
+        Assert.Equal("renodx-rdr1.addon64", profile.RenoDx.FileName);
+        Assert.Equal(2060288, profile.RenoDx.Size);
+        Assert.Equal("1a773b4379194016dd57366e7f02fc34307263a55459a17d92c1c301284ea081", profile.RenoDx.Sha256);
+        Assert.Equal("https://mqhaji.github.io/renodx/renodx-rdr1.addon64", profile.Addon.Url.AbsoluteUri);
+        Assert.Equal(profile.Addon.Size, profile.RenoDx.Size);
+        Assert.Equal(profile.Addon.Sha256, profile.RenoDx.Sha256);
+        Assert.Null(profile.RequiredGameArgument);
     }
 
     [Fact]
@@ -267,6 +287,28 @@ public sealed class ProfileWorkflowTests : IDisposable
         Assert.Equal(review.Ini + "; changed by user\r\n", File.ReadAllText(ini));
         Assert.Equal(review.PresetSha256, Hash(File.ReadAllBytes(preset)));
         Assert.False(File.Exists(Path.Combine(fixture.Destination, "dxgi.dll")));
+    }
+
+    [Fact]
+    public async Task Rdr1ConfigurationDefaultsToEndWithoutOtherSettings()
+    {
+        var fixture = CreateProfile(2668510, true, GraphicsApiType.DirectX12);
+        uint id = fixture.Profile.AppId;
+        using var http = CreateHttp(fixture);
+        var workflow = Workflow(fixture, http);
+        await workflow.InstallAsync(Root, id, "", true);
+        var settings = new ReShadeSettings();
+        var review = workflow.PreviewConfiguration(Root, id, settings);
+        Assert.Equal("[INPUT]\r\nKeyOverlay=35,0,0,0\r\n", review.Ini);
+        Assert.False(File.Exists(review.Path));
+        Assert.Throws<TransactionRefusedException>(() =>
+            workflow.PreviewConfiguration(Root, id, settings with { OverlayKey = 0 }));
+        Assert.Throws<TransactionRefusedException>(() =>
+            workflow.PreviewConfiguration(Root, id, settings with { OverlayKey = 255 }));
+        Assert.Equal(review, workflow.InitializeConfiguration(Root, id, settings, review.ReviewToken, true));
+        Assert.Equal(review.Ini, File.ReadAllText(review.Path));
+        Assert.Equal(TransactionPhase.Removed, workflow.Remove(Root, id).Inventory.Phase);
+        Assert.True(File.Exists(review.Path));
     }
 
     [Fact]

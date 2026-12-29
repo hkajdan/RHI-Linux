@@ -23,6 +23,7 @@ public sealed partial class MainWindow
         ConfigPreset.TextChanged += (_, _) => InvalidateConfigurationReview();
         ConfigFps.SelectionChanged += (_, _) => InvalidateConfigurationReview();
         ConfigPerformance.SelectionChanged += (_, _) => InvalidateConfigurationReview();
+        ConfigOverlay.SelectionChanged += (_, _) => InvalidateConfigurationReview();
         UpdateProfileButton.Click += (_, _) => ReviewProfileMaintenance(resume: false);
         ResumeProfileButton.Click += (_, _) => ReviewProfileMaintenance(resume: true);
         UpdateAllButton.Click += (_, _) => ReviewUpdateAll();
@@ -46,6 +47,9 @@ public sealed partial class MainWindow
         ReviewText.Text = "Create a new ReShade.ini before launching. Existing settings are never overwritten.";
         ConfigPreset.Text = "";
         ConfigFps.SelectedIndex = ConfigPerformance.SelectedIndex = 0;
+        ConfigOverlay.SelectedIndex = Selection is { } selected
+            ? ProfileConfiguration.GetPinnedOverlayKey(selected.Game.AppId) switch { 35 => 1, 36 => 2, _ => 0 }
+            : 0;
         ConfigInputs.IsVisible = ReviewPanel.IsVisible = true;
         InvalidateConfigurationReview();
         ConfigPreset.Focus();
@@ -59,8 +63,11 @@ public sealed partial class MainWindow
         reviewedProfileAction = null;
         ConfigPreviewText.IsVisible = ApplyButton.IsVisible = ConfirmCheck.IsVisible = false;
         ConfirmCheck.IsChecked = false;
+        bool hasPinnedOverlay = Selection is { } selected
+            && ProfileConfiguration.GetPinnedOverlayKey(selected.Game.AppId) is not null;
         ConfigPreviewButton.IsEnabled = !string.IsNullOrWhiteSpace(ConfigPreset.Text)
-            || ConfigFps.SelectedIndex > 0 || ConfigPerformance.SelectedIndex > 0;
+            || ConfigFps.SelectedIndex > 0 || ConfigPerformance.SelectedIndex > 0 || ConfigOverlay.SelectedIndex > 0
+            || hasPinnedOverlay;
     }
 
     private async Task ReviewConfigurationAsync()
@@ -70,7 +77,8 @@ public sealed partial class MainWindow
         InvalidateConfigurationReview();
         string? preset = ConfigPreset.Text?.Trim();
         var settings = new ReShadeSettings(string.IsNullOrEmpty(preset) ? null : preset,
-            ReadToggle(ConfigPerformance.SelectedIndex), ReadToggle(ConfigFps.SelectedIndex));
+            ReadToggle(ConfigPerformance.SelectedIndex), ReadToggle(ConfigFps.SelectedIndex),
+            ReadOverlayKey(ConfigOverlay.SelectedIndex));
         await RunAsync("Checking the selected ReShade settings…", async () =>
         {
             var review = await Task.Run(() => profiles.PreviewConfiguration(source.Root, row.Game.AppId, settings));
@@ -97,6 +105,7 @@ public sealed partial class MainWindow
     }
 
     private static bool? ReadToggle(int index) => index switch { 1 => true, 2 => false, _ => null };
+    private static int? ReadOverlayKey(int index) => index switch { 1 => 35, 2 => 36, _ => null };
 
     private void ReviewProfileMaintenance(bool resume)
     {

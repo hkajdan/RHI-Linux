@@ -4,12 +4,15 @@ using RenoDXCommander.Services;
 
 namespace RHI.Linux.Profiles;
 
-public sealed record ReShadeSettings(string? Preset = null, bool? PerformanceMode = null, bool? ShowFps = null);
+public sealed record ReShadeSettings(string? Preset = null, bool? PerformanceMode = null, bool? ShowFps = null,
+    int? OverlayKey = null);
 public sealed record ProfileConfigurationPreview(uint AppId, string Path, string Ini, string Sha256,
     string? PresetSha256, string ReviewToken);
 
-internal static class ProfileConfiguration
+public static class ProfileConfiguration
 {
+    public static int? GetPinnedOverlayKey(uint appId) => ProfileCatalog.Find(appId)?.OverlayKey;
+
     internal const string IniName = "ReShade.ini";
     private const int MaxIniBytes = 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -21,6 +24,7 @@ internal static class ProfileConfiguration
     internal static ProfileConfigurationPreview Preview(uint appId, string destination, TransactionScope scope,
         TransactionInventory installed, LinuxTransactionDirectory game, ReShadeSettings settings)
     {
+        settings = settings with { OverlayKey = settings.OverlayKey ?? ProfileCatalog.Get(appId).OverlayKey };
         if (game.Names().Any(IsReShadeConfig))
             throw new TransactionRefusedException("A ReShade configuration already exists. RHI will not overwrite or adopt it.");
 
@@ -40,8 +44,10 @@ internal static class ProfileConfiguration
                 throw new TransactionRefusedException("The selected file is not a recognized ReShade preset.");
             presetHash = image.Sha256;
         }
-        if (settings is { Preset: null, PerformanceMode: null, ShowFps: null })
+        if (settings is { Preset: null, PerformanceMode: null, ShowFps: null, OverlayKey: null })
             throw new TransactionRefusedException("Choose at least one ReShade setting.");
+        if (settings.OverlayKey is < 1 or > 254)
+            throw new TransactionRefusedException("The overlay key must be a Win32 virtual-key code from 1 to 254.");
 
         var ini = new StringBuilder();
         if (settings.Preset is not null || settings.PerformanceMode is not null)
@@ -54,6 +60,8 @@ internal static class ProfileConfiguration
         }
         if (settings.ShowFps is { } fps)
             ini.Append(fps ? "[OVERLAY]\r\nShowFPS=1\r\n" : "[OVERLAY]\r\nShowFPS=0\r\n");
+        if (settings.OverlayKey is { } key)
+            ini.Append("[INPUT]\r\nKeyOverlay=").Append(key).Append(",0,0,0\r\n");
 
         var contentText = ini.ToString();
         var digest = FileImage.Hash(Utf8.GetBytes(contentText));

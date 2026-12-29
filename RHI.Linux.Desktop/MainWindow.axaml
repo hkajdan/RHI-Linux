@@ -300,6 +300,12 @@
                           <ComboBoxItem Content="Default" /><ComboBoxItem Content="On" /><ComboBoxItem Content="Off" />
                         </ComboBox>
                       </StackPanel>
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="Overlay key" />
+                        <ComboBox x:Name="ConfigOverlay" SelectedIndex="0" AutomationProperties.Name="ReShade overlay key">
+                          <ComboBoxItem Content="Profile default" /><ComboBoxItem Content="End" /><ComboBoxItem Content="Home" />
+                        </ComboBox>
+                      </StackPanel>
                     </WrapPanel>
                     <Button x:Name="ConfigPreviewButton" Classes="chrome" Content="Review settings" IsEnabled="False" />
                   </StackPanel>
